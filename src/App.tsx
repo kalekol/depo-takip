@@ -19,7 +19,6 @@ import { StockHistoryModal } from './components/StockHistoryModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { ExportModal } from './components/ExportModal';
 import { ExcelImportModal } from './components/ExcelImportModal';
-import { StockTrendsChart } from './components/StockTrendsChart';
 import { syncToFirebase, stokDokumanRef } from './lib/firebase';
 import { onSnapshot } from 'firebase/firestore';
 import {
@@ -37,13 +36,14 @@ import {
   Package,
   Eye,
   FileSpreadsheet,
-  TrendingUp,
+  ArrowRight,
+  ArrowLeft,
 } from 'lucide-react';
 
 export default function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [logs, setLogs] = useState<StockLogItem[]>([]);
-  const [showTrendsChart, setShowTrendsChart] = useState<boolean>(true);
+  const [activeSection, setActiveSection] = useState<'SEARCH' | 'MISSING'>('SEARCH');
 
   // Refs to avoid stale closures in Firestore snapshot callback
   const productsRef = useRef<Product[]>(products);
@@ -419,19 +419,58 @@ export default function App() {
     return ['ALL', ...Array.from(set)];
   }, [products, storedCategories]);
 
-  // Filtered Products
+  // Gather all missing packages across all products for banner and dedicated section
+  const missingList = useMemo(() => {
+    const list: {
+      product: Product;
+      koliIndex: number;
+      koliName: string;
+      barcode: string;
+      currentQty: number;
+      targetQty: number;
+      missingCount: number;
+      pkg: PackageItem;
+    }[] = [];
+
+    products.forEach((prod) => {
+      const setStatus = calculateCompleteSet(prod);
+      setStatus.missingPackagesToReachMax.forEach((m) => {
+        const pkg = prod.packages.find((p) => p.koliIndex === m.koliIndex);
+        if (!pkg) return;
+        list.push({
+          product: prod,
+          koliIndex: m.koliIndex,
+          koliName: m.koliName,
+          barcode: pkg.barcode || '',
+          currentQty: m.currentQty,
+          targetQty: m.targetQty,
+          missingCount: m.missingCount,
+          pkg,
+        });
+      });
+    });
+
+    return list;
+  }, [products]);
+
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const hasActiveSearch = normalizedSearch.length > 0;
+
+  // Filtered Products (strictly only returned when user types a search query)
   const filteredProducts = useMemo(() => {
+    if (!hasActiveSearch) return [];
+
     return products.filter((prod) => {
       // search match
       const matchesSearch =
-        prod.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (prod.sku || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        prod.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (prod.location || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        prod.name.toLowerCase().includes(normalizedSearch) ||
+        (prod.sku || '').toLowerCase().includes(normalizedSearch) ||
+        prod.category.toLowerCase().includes(normalizedSearch) ||
+        (prod.location || '').toLowerCase().includes(normalizedSearch) ||
         prod.packages.some(
           (pkg) =>
-            pkg.barcode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            pkg.name.toLowerCase().includes(searchTerm.toLowerCase())
+            (pkg.barcode || '').toLowerCase().includes(normalizedSearch) ||
+            pkg.name.toLowerCase().includes(normalizedSearch)
         );
 
       // category match
@@ -448,7 +487,7 @@ export default function App() {
 
       return matchesSearch && matchesCategory && matchesStatus;
     });
-  }, [products, searchTerm, categoryFilter, stockStatusFilter]);
+  }, [products, normalizedSearch, hasActiveSearch, categoryFilter, stockStatusFilter]);
 
   return (
     <div className="min-h-screen bg-gray-100/80 text-gray-900 flex flex-col w-full max-w-full overflow-x-hidden">
@@ -522,32 +561,101 @@ export default function App() {
               </div>
             </div>
 
-            {/* Card 4: Eksik Takımlı Ürün */}
-            <div
-              className={`rounded-2xl p-4 sm:p-5 border shadow-sm flex items-center space-x-4 transition ${
+            {/* Card 4: Eksik Takımlı Ürün (Tıklanınca ayrı Eksik Koliler bölümüne gider) */}
+            <button
+              type="button"
+              onClick={() => setActiveSection('MISSING')}
+              className={`text-left rounded-2xl p-4 sm:p-5 border shadow-sm flex items-center space-x-4 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 ${
                 stats.incompleteProductsCount > 0
-                  ? 'bg-amber-50/70 border-amber-300'
-                  : 'bg-white border-gray-200'
+                  ? 'bg-rose-50/70 border-rose-200 hover:border-rose-300 hover:bg-rose-50'
+                  : 'bg-white border-gray-200 hover:border-gray-300'
               }`}
             >
-              <div className="p-3 bg-rose-500/10 text-rose-600 rounded-xl">
+              <div className="p-3 bg-rose-500/10 text-rose-600 rounded-xl shrink-0">
                 <AlertTriangle className="w-6 h-6 stroke-[2.5]" />
               </div>
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-gray-500">
+              <div className="min-w-0">
+                <div className="text-xs font-bold uppercase tracking-wider text-gray-500 truncate">
                   EKSİK KOLİLİ TAKIM
                 </div>
-                <div className="text-xl sm:text-2xl font-black text-gray-900 mt-0.5">
+                <div className="text-xl sm:text-2xl font-black text-gray-900 mt-0.5 tabular-nums">
                   {stats.incompleteProductsCount}{' '}
                   <span className="text-sm font-normal text-gray-500">Ürün Uyarıda</span>
                 </div>
               </div>
+            </button>
+          </div>
+        </section>
+
+        {/* Section Navigation Tabs: Arama & Stok / Eksik Koliler */}
+        <section aria-label="Bölüm Seçimi">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="inline-flex items-center bg-gray-200/70 p-1 rounded-xl border border-gray-200">
+              <button
+                type="button"
+                onClick={() => setActiveSection('SEARCH')}
+                className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  activeSection === 'SEARCH'
+                    ? 'bg-white text-gray-900 shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Arama ve Stok</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveSection('MISSING')}
+                className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  activeSection === 'MISSING'
+                    ? 'bg-white text-rose-700 shadow-sm'
+                    : missingList.length > 0
+                    ? 'text-rose-700 hover:text-rose-800'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>Eksik Koliler</span>
+                <span className="tabular-nums opacity-80">({missingList.length})</span>
+              </button>
             </div>
           </div>
         </section>
 
-        {/* Filter, Search & View Mode Toolbar */}
-        <section aria-label="Ürün Arama, Filtreleme ve Görünüm">
+        {activeSection === 'SEARCH' ? (
+          <>
+            {/* Missing Packages Warning Banner */}
+            {missingList.length > 0 && (
+              <section aria-label="Eksik Koli Uyarısı">
+                <div className="bg-rose-50/90 border border-rose-200 rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start sm:items-center gap-3 min-w-0">
+                    <div className="p-2 bg-rose-100 text-rose-600 rounded-xl shrink-0">
+                      <AlertTriangle className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-rose-900">
+                        Depoda eksik koli var
+                      </p>
+                      <p className="text-xs text-rose-700 mt-0.5 tabular-nums">
+                        {stats.incompleteProductsCount} takımda toplam {missingList.length} eksik koli kalemi tamamlanmayı bekliyor.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('MISSING')}
+                    className="min-h-[44px] sm:min-h-[40px] px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>Eksik Kolileri Gör</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {/* Filter, Search & View Mode Toolbar */}
+            <section aria-label="Ürün Arama, Filtreleme ve Görünüm">
           <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm flex flex-col space-y-3">
             {/* Top row: Search input + Action buttons */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -643,80 +751,68 @@ export default function App() {
                 )}
               </div>
 
-              {/* Segmented View Switcher & Stock Trends Toggle */}
-              <div className="flex items-center space-x-2">
+              {/* Segmented View Switcher */}
+              <div className="flex items-center bg-gray-100 p-1 rounded-xl border border-gray-200">
                 <button
-                  onClick={() => setShowTrendsChart((prev) => !prev)}
-                  className={`px-3 py-1 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 border ${
-                    showTrendsChart
-                      ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-xs'
-                      : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                  onClick={() => setViewMode('BOTH')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
+                    viewMode === 'BOTH'
+                      ? 'bg-white text-gray-900 shadow-sm font-black'
+                      : 'text-gray-500 hover:text-gray-800'
                   }`}
-                  title="Stok Trend Grafiğini Aç / Kapat"
                 >
-                  <TrendingUp className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Stok Trendleri</span>
+                  <Layers className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Detaylı</span>
                 </button>
 
-                <div className="flex items-center bg-gray-100 p-1 rounded-xl border border-gray-200">
-                  <button
-                    onClick={() => setViewMode('BOTH')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
-                      viewMode === 'BOTH'
-                        ? 'bg-white text-gray-900 shadow-sm font-black'
-                        : 'text-gray-500 hover:text-gray-800'
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Detaylı</span>
-                  </button>
+                <button
+                  onClick={() => setViewMode('PRODUCT_ONLY')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
+                    viewMode === 'PRODUCT_ONLY'
+                      ? 'bg-white text-gray-900 shadow-sm font-black'
+                      : 'text-gray-500 hover:text-gray-800'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sadece Ürün</span>
+                </button>
 
-                  <button
-                    onClick={() => setViewMode('PRODUCT_ONLY')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
-                      viewMode === 'PRODUCT_ONLY'
-                        ? 'bg-white text-gray-900 shadow-sm font-black'
-                        : 'text-gray-500 hover:text-gray-800'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Sadece Ürün</span>
-                  </button>
-
-                  <button
-                    onClick={() => setViewMode('PACKAGES_ONLY')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
-                      viewMode === 'PACKAGES_ONLY'
-                        ? 'bg-white text-gray-900 shadow-sm font-black'
-                        : 'text-gray-500 hover:text-gray-800'
-                    }`}
-                  >
-                    <Package className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Koli Listesi</span>
-                  </button>
-                </div>
+                <button
+                  onClick={() => setViewMode('PACKAGES_ONLY')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
+                    viewMode === 'PACKAGES_ONLY'
+                      ? 'bg-white text-gray-900 shadow-sm font-black'
+                      : 'text-gray-500 hover:text-gray-800'
+                  }`}
+                >
+                  <Package className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Koli Listesi</span>
+                </button>
               </div>
             </div>
           </div>
         </section>
 
-        {/* 30-Day Recharts Stock Trends Chart */}
-        {showTrendsChart && (
-          <section aria-label="Son 30 Günlük Stok Trend Grafiği">
-            <StockTrendsChart products={products} logs={logs} />
-          </section>
-        )}
-
-        {/* Product Cards Grid */}
-        <section aria-label="Kayıtlı Mobilya Ürünleri ve Kolileri">
+        {/* Product Search Results */}
+        <section aria-label="Arama Sonuçları ve Ürün Listesi">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
-            <h2 className="text-sm font-extrabold text-gray-800 tracking-wide flex items-center space-x-2">
-              <span>{viewMode === 'PACKAGES_ONLY' ? 'KAYITLI KOLİ STOKLARI' : 'KAYITLI MOBİLYA TAKIMLARI'}</span>
-              <span className="bg-gray-100 text-gray-700 px-2.5 py-0.5 rounded-full text-xs font-semibold">
-                {viewMode === 'PACKAGES_ONLY' 
-                  ? filteredProducts.reduce((sum, p) => sum + p.packages.length, 0) 
-                  : filteredProducts.length}
+            <h2 className="text-sm font-extrabold text-gray-800 tracking-wide flex items-center gap-2">
+              <span>
+                {!hasActiveSearch
+                  ? 'ARAMA SONUÇLARI'
+                  : viewMode === 'PACKAGES_ONLY'
+                  ? 'EŞLEŞEN KOLİ STOKLARI'
+                  : 'EŞLEŞEN MOBİLYA TAKIMLARI'}
               </span>
+              {hasActiveSearch && (
+                <span className="text-gray-500 text-xs font-semibold tabular-nums">
+                  ·{' '}
+                  {viewMode === 'PACKAGES_ONLY'
+                    ? filteredProducts.reduce((sum, p) => sum + p.packages.length, 0)
+                    : filteredProducts.length}{' '}
+                  sonuç
+                </span>
+              )}
             </h2>
 
             <div className="flex items-center gap-2">
@@ -725,7 +821,7 @@ export default function App() {
                   setEditingProduct(null);
                   setIsAddModalOpen(true);
                 }}
-                className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-gray-900 hover:bg-gray-800 text-white font-bold text-xs rounded-xl shadow-sm transition"
+                className="min-h-[40px] inline-flex items-center space-x-1.5 px-3.5 py-2 bg-gray-900 hover:bg-gray-800 text-white font-bold text-xs rounded-xl shadow-sm transition whitespace-nowrap shrink-0"
               >
                 <PlusCircle className="w-3.5 h-3.5 text-amber-400" />
                 <span>Yeni Ürün Ekle</span>
@@ -733,7 +829,45 @@ export default function App() {
             </div>
           </div>
 
-          {filteredProducts.length === 0 ? (
+          {!hasActiveSearch ? (
+            <div className="bg-white rounded-2xl border border-gray-200 px-6 py-14 sm:py-16 text-center shadow-sm">
+              <div className="w-14 h-14 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-center mx-auto mb-4 text-amber-600">
+                <Search className="w-7 h-7" />
+              </div>
+              <h3 className="text-base font-bold text-gray-900">
+                Ürün görmek için arama yapın
+              </h3>
+              <p className="text-xs sm:text-sm text-gray-500 mt-1.5 max-w-md mx-auto leading-relaxed">
+                Yukarıdaki arama kutusuna mobilya adı, SKU kodu, koli tanımı veya koli barkodu yazdığınızda yalnızca eşleşen ürünler listelenir.
+              </p>
+              {(categoryFilter !== 'ALL' || stockStatusFilter !== 'ALL') && (
+                <p className="text-xs text-amber-800 mt-3">
+                  Seçtiğiniz kategori veya stok filtresi arama yazdığınızda uygulanacaktır.
+                </p>
+              )}
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsQuickScanOpen(true)}
+                  className="min-h-[44px] px-4 py-2 bg-amber-500 hover:bg-amber-400 text-gray-950 text-xs font-extrabold rounded-xl transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Barcode className="w-4 h-4 stroke-[2.5]" />
+                  <span>Barkod Tara</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProduct(null);
+                    setIsAddModalOpen(true);
+                  }}
+                  className="min-h-[44px] px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-200 transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Yeni Ürün Ekle</span>
+                </button>
+              </div>
+            </div>
+          ) : filteredProducts.length === 0 ? (
             <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center shadow-sm">
               <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 text-gray-400">
                 <Boxes className="w-8 h-8" />
@@ -742,8 +876,7 @@ export default function App() {
                 Arama kriterlerine uygun mobilya takımı bulunamadı
               </h3>
               <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
-                Filtreleri sıfırlayabilir veya "Yeni Mobilya Takımı Tanımla" butonu ile yeni bir kolili
-                mobilya ürünü ekleyebilirsiniz.
+                Farklı bir ürün adı veya barkod deneyebilir, filtreleri sıfırlayabilir ya da yeni bir ürün tanımlayabilirsiniz.
               </p>
               <button
                 onClick={() => {
@@ -751,9 +884,9 @@ export default function App() {
                   setCategoryFilter('ALL');
                   setStockStatusFilter('ALL');
                 }}
-                className="mt-4 px-4 py-2 bg-gray-900 text-white text-xs font-semibold rounded-lg transition"
+                className="min-h-[40px] mt-4 px-4 py-2 bg-gray-900 hover:bg-gray-800 text-white text-xs font-semibold rounded-xl transition"
               >
-                Tüm Ürünleri Göster
+                Aramayı Temizle
               </button>
             </div>
           ) : viewMode === 'PACKAGES_ONLY' ? (
@@ -957,125 +1090,106 @@ export default function App() {
           )}
         </section>
 
-        {/* En Sonda Eksik Koliler Listesi */}
-        <section aria-label="Eksik Koliler Listesi" className="mt-12">
-          <div className="bg-white rounded-2xl border-2 border-dashed border-gray-200 p-6 shadow-sm">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-4 mb-4">
-              <div>
-                <h2 className="text-base font-extrabold text-gray-900 tracking-tight flex items-center space-x-2">
-                  <AlertTriangle className="w-5 h-5 text-rose-500 animate-pulse" />
-                  <span>EKSİK KOLİLER VE TAM TAKIM TAMAMLAMA LİSTESİ</span>
-                </h2>
-                <p className="text-xs text-gray-500 mt-1">
-                  Takımların sevk edilmeye tam hazır olmasını engelleyen, stokta eksik kalan tüm koliler aşağıda listelenmiştir.
-                </p>
+          </>
+        ) : (
+          /* Dedicated Separate Section: Eksik Koliler Listesi */
+          <section aria-label="Eksik Koliler Listesi">
+            <div className="bg-white rounded-2xl border border-gray-200 p-5 sm:p-6 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4 mb-5">
+                <div>
+                  <h2 className="text-base font-extrabold text-gray-900 tracking-tight flex items-center gap-2">
+                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+                    <span>Eksik Koliler ve Tam Takım Tamamlama Listesi</span>
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Takımların sevk edilmeye tam hazır olmasını engelleyen, stokta eksik kalan tüm koliler burada listelenir.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('SEARCH')}
+                    className="min-h-[40px] px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-200 transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Aramaya Dön</span>
+                  </button>
+                </div>
               </div>
-              <span className="text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-100 px-2.5 py-1 rounded-full">
-                Eksikleri Gider
-              </span>
-            </div>
 
-            {(() => {
-              // Gather all missing packages across all products
-              const missingList: {
-                product: Product;
-                koliIndex: number;
-                koliName: string;
-                barcode: string;
-                currentQty: number;
-                targetQty: number;
-                missingCount: number;
-                pkg: any;
-              }[] = [];
-
-              products.forEach((prod) => {
-                const setStatus = calculateCompleteSet(prod);
-                setStatus.missingPackagesToReachMax.forEach((m) => {
-                  const pkg = prod.packages.find((p) => p.koliIndex === m.koliIndex);
-                  missingList.push({
-                    product: prod,
-                    koliIndex: m.koliIndex,
-                    koliName: m.koliName,
-                    barcode: pkg?.barcode || '',
-                    currentQty: m.currentQty,
-                    targetQty: m.targetQty,
-                    missingCount: m.missingCount,
-                    pkg,
-                  });
-                });
-              });
-
-              if (missingList.length === 0) {
-                return (
-                  <div className="text-center py-8">
-                    <div className="w-12 h-12 bg-emerald-50 rounded-full flex items-center justify-center mx-auto mb-3 text-emerald-500 border border-emerald-100">
-                      <CheckCircle2 className="w-6 h-6" />
-                    </div>
-                    <h3 className="text-sm font-bold text-emerald-800">Harika! Eksik Koli Bulunmamaktadır</h3>
-                    <p className="text-xs text-emerald-600/80 mt-1 max-w-md mx-auto">
-                      Deponuzdaki tüm mobilya takımlarının koli stokları birbiriyle tam olarak dengeli durumda. Hiçbir takım yarım kalmamıştır!
-                    </p>
+              {missingList.length === 0 ? (
+                <div className="text-center py-10">
+                  <div className="w-12 h-12 bg-emerald-50 rounded-full flex items-center justify-center mx-auto mb-3 text-emerald-600 border border-emerald-200">
+                    <CheckCircle2 className="w-6 h-6" />
                   </div>
-                );
-              }
-
-              return (
-                <div className="space-y-3">
+                  <h3 className="text-sm font-bold text-emerald-800">
+                    Harika! Eksik Koli Bulunmamaktadır
+                  </h3>
+                  <p className="text-xs text-emerald-700/80 mt-1 max-w-md mx-auto">
+                    Deponuzdaki tüm mobilya takımlarının koli stokları birbiriyle tam olarak dengeli durumda. Hiçbir takım yarım kalmamıştır.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {missingList.map((item, idx) => (
                       <div
                         key={`${item.product.id}-${item.koliIndex}-${idx}`}
-                        className="bg-rose-50/40 border border-rose-200/80 rounded-xl p-4 flex items-center justify-between gap-3 transition hover:shadow-sm"
+                        className="bg-rose-50/40 border border-rose-200 rounded-xl p-4 flex items-center justify-between gap-3 transition hover:border-rose-300"
                       >
                         <div className="min-w-0 flex-1">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 bg-rose-100/60 px-2 py-0.5 rounded">
+                          <div className="text-[11px] font-semibold text-rose-700 truncate">
                             {item.product.category}
-                          </span>
-                          <h4 className="text-xs font-bold text-gray-900 mt-1 truncate" title={item.product.name}>
+                          </div>
+                          <h4 className="text-sm font-bold text-gray-900 mt-0.5 truncate" title={item.product.name}>
                             {item.product.name}
                           </h4>
-                          <div className="text-xs text-rose-900 font-semibold mt-1.5 flex items-center gap-1">
-                            <span className="bg-rose-600 text-white font-mono px-1.5 py-0.5 rounded text-[10px] font-black">
+                          <div className="text-xs text-rose-900 font-semibold mt-1.5 flex items-center gap-1.5">
+                            <span className="font-mono font-bold text-rose-700 tabular-nums">
                               {item.koliIndex}/{item.product.packages.length}
                             </span>
-                            <span>{item.koliName}</span>
+                            <span aria-hidden="true" className="text-rose-300">·</span>
+                            <span className="truncate">{item.koliName}</span>
                           </div>
-                          <div className="text-[10px] text-gray-500 font-mono mt-1 flex items-center gap-1">
-                            <Barcode className="w-3.5 h-3.5 text-gray-400" />
-                            <span>{item.barcode}</span>
+                          <div className="text-[11px] text-gray-500 font-mono mt-1 flex items-center gap-1">
+                            <Barcode className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                            <span className="truncate">{item.barcode || 'Barkodsuz'}</span>
                           </div>
                         </div>
 
-                        <div className="flex items-center space-x-3">
-                          <div className="text-right flex-shrink-0">
-                            <div className="text-xs font-bold text-gray-500">Mevcut: <strong className="text-gray-900 font-mono">{item.currentQty}</strong></div>
-                            <div className="text-xs font-bold text-rose-700 mt-0.5">Eksik: <span className="font-black font-mono">-{item.missingCount}</span></div>
-                            <div className="text-[10px] text-gray-400 mt-0.5 font-medium">Hedef: {item.targetQty} Takım</div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <div className="text-right tabular-nums">
+                            <div className="text-xs font-medium text-gray-600">
+                              Mevcut: <strong className="text-gray-900 font-mono">{item.currentQty}</strong>
+                            </div>
+                            <div className="text-xs font-bold text-rose-700 mt-0.5">
+                              Eksik: <span className="font-mono">-{item.missingCount}</span>
+                            </div>
+                            <div className="text-[11px] text-gray-500 mt-0.5">
+                              Hedef: {item.targetQty}
+                            </div>
                           </div>
-                          {/* Hızlı koli tamamlama butonu */}
                           <button
+                            type="button"
                             onClick={() => handleQuickCardAdjust(item.product, item.pkg, 1)}
-                            className="p-2.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-lg shadow-sm transition-all hover:scale-105 active:scale-95 text-xs font-bold flex items-center gap-1"
+                            className="min-h-[44px] min-w-[44px] px-3 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl shadow-xs transition active:scale-95 text-xs font-bold flex items-center justify-center"
                             title="Eksik koliyi tamamlamak için +1 ekle"
                           >
-                            <span>+1</span>
+                            +1
                           </button>
                         </div>
                       </div>
                     ))}
                   </div>
 
-                  <div className="bg-rose-50 border border-rose-100 rounded-xl p-4 text-xs text-rose-950/90 mt-2 flex items-start gap-2.5">
-                    <span className="text-base flex-shrink-0">💡</span>
-                    <p className="leading-normal">
-                      <strong>Depocu Tavsiyesi:</strong> Yukarıdaki kolilerden ekleme yaparak yarım kalan mobilya takımlarını satışa ve sevkiyata hazır tam set haline getirebilirsiniz. Her tamamlama doğrudan <strong>"Hazır Sevk Edilebilir Takım"</strong> sayınızı artıracaktır.
-                    </p>
+                  <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-rose-950/90 leading-relaxed">
+                    <strong>Depo Notu:</strong> Yukarıdaki kolilerden ekleme yaparak yarım kalan mobilya takımlarını sevkiyata hazır tam set haline getirebilirsiniz. Her tamamlama doğrudan <strong>Hazır Sevk Edilebilir Takım</strong> sayınızı artırır.
                   </div>
                 </div>
-              );
-            })()}
-          </div>
-        </section>
+              )}
+            </div>
+          </section>
+        )}
       </main>
 
       {/* Footer */}
