@@ -17,6 +17,12 @@ interface StockAdjustModalProps {
   ) => { updatedProduct: Product; newLogs: StockLogItem[] };
 }
 
+const DEFAULT_REASONS: Record<'ADD' | 'SUBTRACT' | 'SET_EXACT', string> = {
+  ADD: 'Manuel Stok Girişi',
+  SUBTRACT: 'Manuel Stok Çıkışı / Sevkiyat',
+  SET_EXACT: 'Manuel Sayım / Net Düzeltme',
+};
+
 export const StockAdjustModal: React.FC<StockAdjustModalProps> = ({
   isOpen,
   onClose,
@@ -26,19 +32,23 @@ export const StockAdjustModal: React.FC<StockAdjustModalProps> = ({
 }) => {
   const [targetKoliId, setTargetKoliId] = useState<string>('ALL');
   const [changeType, setChangeType] = useState<'ADD' | 'SUBTRACT' | 'SET_EXACT'>('ADD');
-  const [amount, setAmount] = useState<number>(1);
-  const [reason, setReason] = useState<string>('Manuel Stok Girişi / Düzeltme');
+  const [amountInput, setAmountInput] = useState<string>('1');
+  const [reason, setReason] = useState<string>(DEFAULT_REASONS.ADD);
+  const [isCustomReason, setIsCustomReason] = useState<boolean>(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (product) {
+    if (product && isOpen) {
       if (selectedPackage) {
         setTargetKoliId(selectedPackage.koliId);
       } else {
         setTargetKoliId('ALL');
       }
-      setAmount(1);
+      setAmountInput('1');
       setChangeType('ADD');
-      setReason('Manuel Stok Girişi / Düzeltme');
+      setReason(DEFAULT_REASONS.ADD);
+      setIsCustomReason(false);
+      setFormError(null);
     }
   }, [product, selectedPackage, isOpen]);
 
@@ -46,22 +56,51 @@ export const StockAdjustModal: React.FC<StockAdjustModalProps> = ({
 
   const setStatus = calculateCompleteSet(product);
 
+  const handleActionTypeChange = (nextType: 'ADD' | 'SUBTRACT' | 'SET_EXACT') => {
+    setChangeType(nextType);
+    setFormError(null);
+    if (!isCustomReason) {
+      setReason(DEFAULT_REASONS[nextType]);
+    }
+    if (nextType === 'SET_EXACT' && amountInput.trim() === '') {
+      setAmountInput('0');
+    } else if (nextType !== 'SET_EXACT' && (amountInput.trim() === '' || parseInt(amountInput, 10) <= 0)) {
+      setAmountInput('1');
+    }
+  };
+
   const handleQuickAmount = (val: number) => {
-    setAmount((prev) => Math.max(1, prev + val));
+    setFormError(null);
+    setAmountInput((prev) => {
+      const current = parseInt(prev, 10);
+      const base = Number.isNaN(current) ? 0 : current;
+      const minVal = changeType === 'SET_EXACT' ? 0 : 1;
+      return String(Math.max(minVal, base + val));
+    });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (amount < 0) {
-      alert('Geçerli bir sayı giriniz.');
+    const trimmed = amountInput.trim();
+    const parsed = trimmed === '' ? NaN : parseInt(trimmed, 10);
+
+    if (Number.isNaN(parsed) || parsed < 0) {
+      setFormError('Lütfen 0 veya daha büyük geçerli bir tam sayı giriniz.');
       return;
     }
+
+    if ((changeType === 'ADD' || changeType === 'SUBTRACT') && parsed <= 0) {
+      setFormError('Ekleme veya çıkarma işlemi için en az 1 adet giriniz.');
+      return;
+    }
+
+    setFormError(null);
     onConfirmAdjustment(
       product.id,
       targetKoliId,
       changeType,
-      amount,
-      reason.trim() || 'Manuel İşlem'
+      parsed,
+      reason.trim() || DEFAULT_REASONS[changeType]
     );
     onClose();
   };
@@ -137,7 +176,7 @@ export const StockAdjustModal: React.FC<StockAdjustModalProps> = ({
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() => setChangeType('ADD')}
+                onClick={() => handleActionTypeChange('ADD')}
                 className={`py-2.5 px-3 rounded-xl text-xs font-bold border-2 transition flex items-center justify-center space-x-1 ${
                   changeType === 'ADD'
                     ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm'
@@ -150,7 +189,7 @@ export const StockAdjustModal: React.FC<StockAdjustModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setChangeType('SUBTRACT')}
+                onClick={() => handleActionTypeChange('SUBTRACT')}
                 className={`py-2.5 px-3 rounded-xl text-xs font-bold border-2 transition flex items-center justify-center space-x-1 ${
                   changeType === 'SUBTRACT'
                     ? 'bg-rose-600 border-rose-700 text-white shadow-sm'
@@ -163,7 +202,7 @@ export const StockAdjustModal: React.FC<StockAdjustModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setChangeType('SET_EXACT')}
+                onClick={() => handleActionTypeChange('SET_EXACT')}
                 className={`py-2.5 px-3 rounded-xl text-xs font-bold border-2 transition flex items-center justify-center space-x-1 ${
                   changeType === 'SET_EXACT'
                     ? 'bg-blue-600 border-blue-700 text-white shadow-sm'
@@ -184,10 +223,13 @@ export const StockAdjustModal: React.FC<StockAdjustModalProps> = ({
             <div className="flex items-center space-x-2">
               <input
                 type="number"
-                min="0"
+                min={changeType === 'SET_EXACT' ? '0' : '1'}
                 required
-                value={amount}
-                onChange={(e) => setAmount(Math.max(0, parseInt(e.target.value) || 0))}
+                value={amountInput}
+                onChange={(e) => {
+                  setFormError(null);
+                  setAmountInput(e.target.value);
+                }}
                 className="w-full text-center text-xl font-black rounded-xl border-2 border-gray-300 px-3 py-2.5 focus:border-amber-500 focus:outline-none"
               />
               <div className="flex space-x-1">
@@ -214,6 +256,11 @@ export const StockAdjustModal: React.FC<StockAdjustModalProps> = ({
                 </button>
               </div>
             </div>
+            {formError && (
+              <p className="mt-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                {formError}
+              </p>
+            )}
           </div>
 
           {/* Reason / Note */}
@@ -224,7 +271,10 @@ export const StockAdjustModal: React.FC<StockAdjustModalProps> = ({
             <input
               type="text"
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              onChange={(e) => {
+                setReason(e.target.value);
+                setIsCustomReason(true);
+              }}
               placeholder="Örn: Fabrikadan Yeni Koli Girişi - Sipariş #209"
               className="w-full rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-sm focus:border-amber-500 focus:outline-none"
             />

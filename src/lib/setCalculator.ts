@@ -86,9 +86,9 @@ export function calculateWarehouseStats(products: Product[]) {
       totalPhysicalKoliCount += pkg.quantity;
     }
 
-    // A product is considered incomplete/warning if it has missing packages to reach max (uneven stocks)
-    // or if its completeSets is 0 while having any boxes
-    if (setStatus.missingPackagesToReachMax.length > 0 || setStatus.completeSets === 0) {
+    // A product is considered incomplete/warning ONLY when at least one package has stock (> 0)
+    // and package quantities are unbalanced (e.g., 2-2-0, 1-0-0, 3-2, 3-6). All-zero products are excluded.
+    if (setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0) {
       incompleteProductsCount++;
     }
   }

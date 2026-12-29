@@ -22,26 +22,48 @@ export const SwipeablePackageRow: React.FC<SwipeablePackageRowProps> = ({
   const [vibrated, setVibrated] = useState(false);
 
   const startXRef = useRef<number>(0);
-  const currentXRef = useRef<number>(0);
+  const startYRef = useRef<number>(0);
+  const translateXRef = useRef<number>(0);
+  const gestureLockRef = useRef<'none' | 'horizontal' | 'vertical'>('none');
 
   const TRIGGER_THRESHOLD = 75; // px required to trigger +1 / -1 action
 
   const handleTouchStart = (e: React.TouchEvent | React.MouseEvent) => {
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    startXRef.current = clientX;
-    currentXRef.current = clientX;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('button')) return;
+
+    const point = 'touches' in e ? e.touches[0] : e;
+    startXRef.current = point.clientX;
+    startYRef.current = point.clientY;
+    translateXRef.current = 0;
+    gestureLockRef.current = 'none';
     setIsSwiping(true);
     setVibrated(false);
   };
 
   const handleTouchMove = (e: React.TouchEvent | React.MouseEvent) => {
     if (!isSwiping) return;
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    currentXRef.current = clientX;
-    const diff = clientX - startXRef.current;
+    const point = 'touches' in e ? e.touches[0] : e;
+    const diffX = point.clientX - startXRef.current;
+    const diffY = point.clientY - startYRef.current;
+
+    if (gestureLockRef.current === 'none') {
+      if (Math.abs(diffX) < 8 && Math.abs(diffY) < 8) return;
+      if (Math.abs(diffY) > Math.abs(diffX)) {
+        gestureLockRef.current = 'vertical';
+        setIsSwiping(false);
+        translateXRef.current = 0;
+        setTranslateX(0);
+        return;
+      }
+      gestureLockRef.current = 'horizontal';
+    }
+
+    if (gestureLockRef.current !== 'horizontal') return;
 
     // Limit maximum swipe distance for smooth feel
-    const clampedDiff = Math.max(-130, Math.min(130, diff));
+    const clampedDiff = Math.max(-130, Math.min(130, diffX));
+    translateXRef.current = clampedDiff;
     setTranslateX(clampedDiff);
 
     // Haptic feedback when threshold reached
@@ -59,17 +81,22 @@ export const SwipeablePackageRow: React.FC<SwipeablePackageRowProps> = ({
     if (!isSwiping) return;
     setIsSwiping(false);
 
-    if (translateX >= TRIGGER_THRESHOLD) {
-      // Swiped Right -> Trigger +1
-      onQuickAdjust(product, pkg, 1);
-    } else if (translateX <= -TRIGGER_THRESHOLD) {
-      // Swiped Left -> Trigger -1 (if quantity > 0)
-      if (pkg.quantity > 0) {
-        onQuickAdjust(product, pkg, -1);
+    const finalX = translateXRef.current;
+    if (gestureLockRef.current === 'horizontal') {
+      if (finalX >= TRIGGER_THRESHOLD) {
+        // Swiped Right -> Trigger +1
+        onQuickAdjust(product, pkg, 1);
+      } else if (finalX <= -TRIGGER_THRESHOLD) {
+        // Swiped Left -> Trigger -1 (if quantity > 0)
+        if (pkg.quantity > 0) {
+          onQuickAdjust(product, pkg, -1);
+        }
       }
     }
 
     // Reset position smoothly
+    gestureLockRef.current = 'none';
+    translateXRef.current = 0;
     setTranslateX(0);
     setVibrated(false);
   };

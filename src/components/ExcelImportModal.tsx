@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import { Product, PackageItem } from '../types';
 import {
@@ -64,10 +64,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const [mergeMode, setMergeMode] = useState<'MERGE' | 'ADD_NEW'>('MERGE');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [importBatchSeed, setImportBatchSeed] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  if (!isOpen) return null;
 
   // Generate and download sample Excel file for user reference
   const handleDownloadSampleExcel = () => {
@@ -180,6 +179,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         const detectedHeaders = Object.keys(parsedJson[0]);
         setHeaders(detectedHeaders);
         setRawData(parsedJson);
+        setImportBatchSeed(Date.now().toString().slice(-6));
 
         // Auto select columns
         autoDetectColumns(detectedHeaders);
@@ -192,15 +192,17 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     };
 
     reader.readAsArrayBuffer(file);
+    e.target.value = '';
   };
 
-  // Build grouped products from raw data and column selection
-  const getGroupedProducts = (): GroupedProduct[] => {
+  // Build stable grouped products from raw data and column selection
+  const groupedProducts = useMemo<GroupedProduct[]>(() => {
     if (!colProdName || rawData.length === 0) return [];
 
     const groupedMap = new Map<string, GroupedProduct>();
+    const seed = importBatchSeed || '000000';
 
-    rawData.forEach((row) => {
+    rawData.forEach((row, rowIndex) => {
       const pName = String(row[colProdName] || '').trim();
       if (!pName) return; // Skip empty product name rows
 
@@ -222,10 +224,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const group = groupedMap.get(pName)!;
       const koliIdx = group.packages.length + 1;
 
-      // Fallback barcode if empty: 869 + timestamp suffix + random
+      // Deterministic fallback barcode if empty (stable across re-renders)
       const barcode =
-        rawBarcode ||
-        `869${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 90 + 10)}`;
+        rawBarcode || `869${seed}${String(rowIndex + 1).padStart(3, '0')}`;
 
       const koliName = rawKoliName || `${koliIdx}. Koli`;
 
@@ -248,9 +249,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     });
 
     return Array.from(groupedMap.values());
-  };
-
-  const groupedProducts = getGroupedProducts();
+  }, [colProdName, colBarcode, colKoliName, colCategory, colQuantity, rawData, importBatchSeed]);
 
   // Confirm Import Handler
   const handleConfirmImport = () => {
@@ -281,6 +280,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     onImportProducts(newProductsList, mergeMode);
     onClose();
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">

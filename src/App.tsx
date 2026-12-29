@@ -42,7 +42,7 @@ import {
 export default function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [logs, setLogs] = useState<StockLogItem[]>([]);
-  const [activeSection, setActiveSection] = useState<'SEARCH' | 'MISSING'>('SEARCH');
+  const [activeSection, setActiveSection] = useState<'SEARCH' | 'MISSING' | 'READY'>('SEARCH');
 
   // Refs to avoid stale closures in Firestore snapshot callback
   const productsRef = useRef<Product[]>(products);
@@ -61,6 +61,11 @@ export default function App() {
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [stockStatusFilter, setStockStatusFilter] = useState<'ALL' | 'READY' | 'INCOMPLETE'>('ALL');
   const [viewMode, setViewMode] = useState<'BOTH' | 'PRODUCT_ONLY' | 'PACKAGES_ONLY'>('BOTH');
+  const [expandedProductIds, setExpandedProductIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    setExpandedProductIds(new Set());
+  }, [searchTerm]);
 
   // Modal visibility states
   const [isQuickScanOpen, setIsQuickScanOpen] = useState<boolean>(false);
@@ -121,8 +126,10 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Helper to persist state both to LocalStorage and Firebase Cloud
+  // Helper to persist state both to LocalStorage and Firebase Cloud atomically
   const persistProductsAndLogs = (newProducts: Product[], newLogs: StockLogItem[]) => {
+    productsRef.current = newProducts;
+    logsRef.current = newLogs;
     setProducts(newProducts);
     setLogs(newLogs);
     saveProductsToStorage(newProducts);
@@ -138,8 +145,8 @@ export default function App() {
     persistProductsAndLogs(productsRef.current, updatedLogs);
   };
 
-  // Add Log Item helper
-  const appendLog = (
+  // Pure log builder so batch actions commit all logs + products in a single write
+  const createLogItem = (
     product: Product,
     pkg: PackageItem | null,
     action: 'IN' | 'OUT' | 'SET_ADJUST',
@@ -148,26 +155,21 @@ export default function App() {
     newQty: number,
     reason: string,
     source: 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL'
-  ): StockLogItem => {
-    const logItem: StockLogItem = {
-      id: 'log-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
-      timestamp: new Date().toISOString(),
-      productId: product.id,
-      productName: product.name,
-      koliId: pkg ? pkg.koliId : 'ALL',
-      koliName: pkg ? pkg.name : 'Tüm Koliler Eşzamanlı',
-      koliBarcode: pkg ? pkg.barcode : (product.sku || 'SKU'),
-      action,
-      quantityChange: change,
-      previousQty: oldQty,
-      newQty: newQty,
-      reason,
-      source,
-    };
-    const nextLogs = [logItem, ...logsRef.current.slice(0, 199)]; // retain latest 200 logs
-    persistLogs(nextLogs);
-    return logItem;
-  };
+  ): StockLogItem => ({
+    id: `log-${Date.now()}-${Math.floor(Math.random() * 100000)}`,
+    timestamp: new Date().toISOString(),
+    productId: product.id,
+    productName: product.name,
+    koliId: pkg ? pkg.koliId : 'ALL',
+    koliName: pkg ? pkg.name : 'Tüm Koliler Eşzamanlı',
+    koliBarcode: pkg ? pkg.barcode : product.sku || 'SKU',
+    action,
+    quantityChange: change,
+    previousQty: oldQty,
+    newQty,
+    reason,
+    source,
+  });
 
   // Quick Action from Barcode Scanner (Camera / USB)
   const handleScanAction = (
@@ -177,48 +179,46 @@ export default function App() {
     source: 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL',
     targetQty?: number
   ): { updatedProduct: Product; logItem: StockLogItem | null } => {
-    const oldQty = pkg.quantity;
+    const currentProducts = productsRef.current;
+    const liveProduct = currentProducts.find((p) => p.id === product.id) || product;
+    const livePkg = liveProduct.packages.find((p) => p.koliId === pkg.koliId) || pkg;
+
+    const oldQty = livePkg.quantity;
     let newQty = oldQty;
-    let change = 0;
     let reason = '';
 
     if (actionType === 'IN') {
       newQty = oldQty + 1;
-      change = 1;
       reason = 'Barkod Okuma ile Stok Girişi (+1)';
     } else if (actionType === 'OUT') {
       newQty = Math.max(0, oldQty - 1);
-      change = newQty - oldQty;
       reason = 'Barkod Okuma ile Sevkiyat / Çıkış (-1)';
-    } else if (actionType === 'SET' && typeof targetQty === 'number') {
-      newQty = Math.max(0, targetQty);
-      change = newQty - oldQty;
+    } else if (actionType === 'SET' && typeof targetQty === 'number' && !Number.isNaN(targetQty)) {
+      newQty = Math.max(0, Math.floor(targetQty));
       reason = `Barkod Terminalinde Miktar Güncellendi (${oldQty} -> ${newQty})`;
     } else {
-      // INFO mode: don't change quantity
-      return { updatedProduct: product, logItem: null };
+      return { updatedProduct: liveProduct, logItem: null };
     }
 
-    if (change === 0 && actionType === 'SET') {
-      return { updatedProduct: product, logItem: null };
+    const change = newQty - oldQty;
+    if (change === 0) {
+      return { updatedProduct: liveProduct, logItem: null };
     }
 
-    const updatedPackages = product.packages.map((p) =>
-      p.koliId === pkg.koliId ? { ...p, quantity: newQty } : p
+    const updatedPackages = liveProduct.packages.map((p) =>
+      p.koliId === livePkg.koliId ? { ...p, quantity: newQty } : p
     );
 
     const updatedProduct: Product = {
-      ...product,
+      ...liveProduct,
       packages: updatedPackages,
       updatedAt: new Date().toISOString(),
     };
 
-    const nextProducts = products.map((p) => (p.id === product.id ? updatedProduct : p));
-    persistProducts(nextProducts);
-
-    const logItem = appendLog(
+    const nextProducts = currentProducts.map((p) => (p.id === liveProduct.id ? updatedProduct : p));
+    const logItem = createLogItem(
       updatedProduct,
-      pkg,
+      livePkg,
       change > 0 ? 'IN' : change < 0 ? 'OUT' : 'SET_ADJUST',
       change,
       oldQty,
@@ -226,42 +226,89 @@ export default function App() {
       reason,
       source
     );
+    const nextLogs = [logItem, ...logsRef.current].slice(0, 200);
+    persistProductsAndLogs(nextProducts, nextLogs);
 
     return { updatedProduct, logItem };
   };
 
-  // Quick inline +1/-1 button on product card
-  const handleQuickCardAdjust = (product: Product, pkg: PackageItem, change: number) => {
-    const oldQty = pkg.quantity;
-    const newQty = Math.max(0, oldQty + change);
-    if (oldQty === newQty) return;
+  // Persist barcode assignment from scanner to an existing package
+  const handleAssignBarcodeToPackage = (
+    productId: string,
+    koliId: string,
+    barcode: string
+  ): { updatedProduct: Product; updatedPkg: PackageItem } | null => {
+    const cleanBarcode = barcode.trim();
+    if (!cleanBarcode) return null;
 
-    const updatedPackages = product.packages.map((p) =>
-      p.koliId === pkg.koliId ? { ...p, quantity: newQty } : p
+    const currentProducts = productsRef.current;
+    const liveProduct = currentProducts.find((p) => p.id === productId);
+    if (!liveProduct) return null;
+
+    const livePkg = liveProduct.packages.find((p) => p.koliId === koliId);
+    if (!livePkg) return null;
+
+    const updatedPkg: PackageItem = { ...livePkg, barcode: cleanBarcode };
+    const updatedProduct: Product = {
+      ...liveProduct,
+      packages: liveProduct.packages.map((p) => (p.koliId === koliId ? updatedPkg : p)),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextProducts = currentProducts.map((p) => (p.id === productId ? updatedProduct : p));
+    const logItem = createLogItem(
+      updatedProduct,
+      updatedPkg,
+      'SET_ADJUST',
+      0,
+      livePkg.quantity,
+      livePkg.quantity,
+      `Barkod Bağlandı: ${cleanBarcode}`,
+      'MANUAL'
+    );
+    const nextLogs = [logItem, ...logsRef.current].slice(0, 200);
+    persistProductsAndLogs(nextProducts, nextLogs);
+
+    return { updatedProduct, updatedPkg };
+  };
+
+  // Quick inline +1/-1 button on product card / search list
+  const handleQuickCardAdjust = (product: Product, pkg: PackageItem, change: number) => {
+    const currentProducts = productsRef.current;
+    const liveProduct = currentProducts.find((p) => p.id === product.id) || product;
+    const livePkg = liveProduct.packages.find((p) => p.koliId === pkg.koliId) || pkg;
+
+    const oldQty = livePkg.quantity;
+    const newQty = Math.max(0, oldQty + change);
+    const actualChange = newQty - oldQty;
+    if (actualChange === 0) return;
+
+    const updatedPackages = liveProduct.packages.map((p) =>
+      p.koliId === livePkg.koliId ? { ...p, quantity: newQty } : p
     );
 
     const updatedProduct: Product = {
-      ...product,
+      ...liveProduct,
       packages: updatedPackages,
       updatedAt: new Date().toISOString(),
     };
 
-    const nextProducts = products.map((p) => (p.id === product.id ? updatedProduct : p));
-    persistProducts(nextProducts);
-
-    appendLog(
+    const nextProducts = currentProducts.map((p) => (p.id === liveProduct.id ? updatedProduct : p));
+    const logItem = createLogItem(
       updatedProduct,
-      pkg,
-      change > 0 ? 'IN' : 'OUT',
-      change,
+      livePkg,
+      actualChange > 0 ? 'IN' : 'OUT',
+      actualChange,
       oldQty,
       newQty,
-      change > 0 ? 'Kart Üzerinden Hızlı Giriş (+1)' : 'Kart Üzerinden Hızlı Çıkış (-1)',
+      actualChange > 0 ? 'Kart Üzerinden Hızlı Giriş (+1)' : 'Kart Üzerinden Hızlı Çıkış (-1)',
       'MANUAL'
     );
+    const nextLogs = [logItem, ...logsRef.current].slice(0, 200);
+    persistProductsAndLogs(nextProducts, nextLogs);
   };
 
-  // Confirm manual adjustment from StockAdjustModal
+  // Confirm manual adjustment from StockAdjustModal (single atomic write)
   const handleConfirmAdjustment = (
     productId: string,
     koliId: string,
@@ -269,10 +316,12 @@ export default function App() {
     amount: number,
     reason: string
   ): { updatedProduct: Product; newLogs: StockLogItem[] } => {
-    const product = products.find((p) => p.id === productId);
-    if (!product) return { updatedProduct: products[0], newLogs: logs };
+    const currentProducts = productsRef.current;
+    const product = currentProducts.find((p) => p.id === productId);
+    if (!product) return { updatedProduct: currentProducts[0], newLogs: logsRef.current };
 
-    const newLogs: StockLogItem[] = [];
+    const safeAmount = Math.max(0, Math.floor(amount));
+    const createdLogs: StockLogItem[] = [];
 
     const updatedPackages = product.packages.map((pkg) => {
       if (koliId === 'ALL' || pkg.koliId === koliId) {
@@ -280,26 +329,27 @@ export default function App() {
         let newQty = oldQty;
 
         if (changeType === 'ADD') {
-          newQty = oldQty + amount;
+          newQty = oldQty + safeAmount;
         } else if (changeType === 'SUBTRACT') {
-          newQty = Math.max(0, oldQty - amount);
+          newQty = Math.max(0, oldQty - safeAmount);
         } else if (changeType === 'SET_EXACT') {
-          newQty = amount;
+          newQty = safeAmount;
         }
 
         const change = newQty - oldQty;
         if (change !== 0) {
-          const lItem = appendLog(
-            product,
-            pkg,
-            change > 0 ? 'IN' : change < 0 ? 'OUT' : 'SET_ADJUST',
-            change,
-            oldQty,
-            newQty,
-            reason,
-            'MANUAL'
+          createdLogs.push(
+            createLogItem(
+              product,
+              pkg,
+              change > 0 ? 'IN' : change < 0 ? 'OUT' : 'SET_ADJUST',
+              change,
+              oldQty,
+              newQty,
+              reason,
+              'MANUAL'
+            )
           );
-          newLogs.push(lItem);
         }
 
         return { ...pkg, quantity: newQty };
@@ -313,16 +363,18 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    const nextProducts = products.map((p) => (p.id === product.id ? updatedProduct : p));
-    persistProducts(nextProducts);
+    const nextProducts = currentProducts.map((p) => (p.id === product.id ? updatedProduct : p));
+    const nextLogs = createdLogs.length > 0 ? [...createdLogs, ...logsRef.current].slice(0, 200) : logsRef.current;
+    persistProductsAndLogs(nextProducts, nextLogs);
 
-    return { updatedProduct, newLogs };
+    return { updatedProduct, newLogs: createdLogs };
   };
 
   // Save new or edited product
   const handleSaveProduct = (productData: Omit<Product, 'id' | 'updatedAt'>, editId?: string) => {
+    const currentProducts = productsRef.current;
     if (editId) {
-      const updated = products.map((p) =>
+      const updated = currentProducts.map((p) =>
         p.id === editId
           ? {
               ...p,
@@ -338,14 +390,14 @@ export default function App() {
         id: 'prod-' + Date.now(),
         updatedAt: new Date().toISOString(),
       };
-      persistProducts([newProd, ...products]);
+      persistProducts([newProd, ...currentProducts]);
     }
     setEditingProduct(null);
   };
 
   // Delete product and all its packages
   const handleDeleteProduct = (product: Product) => {
-    const updated = products.filter((p) => p.id !== product.id);
+    const updated = productsRef.current.filter((p) => p.id !== product.id);
     persistProducts(updated);
   };
 
@@ -356,7 +408,7 @@ export default function App() {
 
   // Import products and packages from Excel / CSV
   const handleImportProducts = (importedProducts: Product[], mergeMode: 'MERGE' | 'ADD_NEW') => {
-    let updatedProducts = [...products];
+    const updatedProducts = [...productsRef.current];
 
     importedProducts.forEach((newProd) => {
       if (mergeMode === 'MERGE') {
@@ -369,23 +421,29 @@ export default function App() {
           const mergedPackages = [...existing.packages];
 
           newProd.packages.forEach((newPkg) => {
-            const existingPkgIdx = mergedPackages.findIndex(
-              (p) =>
-                p.barcode === newPkg.barcode ||
-                p.name.trim().toLowerCase() === newPkg.name.trim().toLowerCase()
-            );
+            const cleanNewBarcode = (newPkg.barcode || '').trim();
+            const existingPkgIdx = mergedPackages.findIndex((p) => {
+              const cleanExistingBarcode = (p.barcode || '').trim();
+              const barcodeMatch =
+                cleanExistingBarcode !== '' &&
+                cleanNewBarcode !== '' &&
+                cleanExistingBarcode === cleanNewBarcode;
+              const nameMatch =
+                p.name.trim().toLowerCase() === newPkg.name.trim().toLowerCase();
+              return barcodeMatch || nameMatch;
+            });
 
             if (existingPkgIdx !== -1) {
               mergedPackages[existingPkgIdx] = {
                 ...mergedPackages[existingPkgIdx],
                 quantity: newPkg.quantity,
-                barcode: newPkg.barcode || mergedPackages[existingPkgIdx].barcode,
+                barcode: cleanNewBarcode || mergedPackages[existingPkgIdx].barcode,
               };
             } else {
               mergedPackages.push({
                 ...newPkg,
                 koliIndex: mergedPackages.length + 1,
-                koliId: `${existing.id}-koli-${mergedPackages.length + 1}`,
+                koliId: `${existing.id}-koli-${mergedPackages.length + 1}-${Date.now()}`,
               });
             }
           });
@@ -418,75 +476,149 @@ export default function App() {
     return ['ALL', ...Array.from(set)];
   }, [products, storedCategories]);
 
-  // Gather all missing packages across all products for banner and dedicated section
-  const missingList = useMemo(() => {
-    const list: {
-      product: Product;
-      koliIndex: number;
-      koliName: string;
-      barcode: string;
-      currentQty: number;
-      targetQty: number;
-      missingCount: number;
-      pkg: PackageItem;
-    }[] = [];
+  // Grouped incomplete products (with ALL boxes sorted by koliIndex)
+  const incompleteProductGroups = useMemo(() => {
+    return products
+      .map((prod) => {
+        const setStatus = calculateCompleteSet(prod);
+        const missingMap = new Map(
+          setStatus.missingPackagesToReachMax.map((m) => [m.koliIndex, m])
+        );
+        // Strictly include ONLY products with at least one box in stock (> 0) AND unbalanced/missing boxes
+        // Excludes all-zero (0-0-0) products; includes e.g. 2-2-0, 1-0-0, 3-2, 3-6
+        const isIncomplete =
+          setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
+        if (!isIncomplete) return null;
 
-    products.forEach((prod) => {
-      const setStatus = calculateCompleteSet(prod);
-      setStatus.missingPackagesToReachMax.forEach((m) => {
-        const pkg = prod.packages.find((p) => p.koliIndex === m.koliIndex);
-        if (!pkg) return;
-        list.push({
+        const sortedPackages = [...prod.packages]
+          .sort((a, b) => a.koliIndex - b.koliIndex)
+          .map((pkg) => {
+            const missingInfo = missingMap.get(pkg.koliIndex);
+            return {
+              pkg,
+              isMissing: Boolean(missingInfo),
+              missingCount: missingInfo?.missingCount ?? 0,
+              targetQty: missingInfo?.targetQty ?? setStatus.maxPackageQty,
+            };
+          });
+
+        return {
           product: prod,
-          koliIndex: m.koliIndex,
-          koliName: m.koliName,
-          barcode: pkg.barcode || '',
-          currentQty: m.currentQty,
-          targetQty: m.targetQty,
-          missingCount: m.missingCount,
-          pkg,
-        });
-      });
-    });
-
-    return list;
+          completeSets: setStatus.completeSets,
+          maxQty: setStatus.maxPackageQty,
+          missingCountTotal: setStatus.missingPackagesToReachMax.length,
+          packages: sortedPackages,
+        };
+      })
+      .filter((group): group is NonNullable<typeof group> => group !== null);
   }, [products]);
+
+  // Total missing package line count across all incomplete products
+  const totalMissingBoxEntries = useMemo(
+    () => incompleteProductGroups.reduce((sum, g) => sum + g.missingCountTotal, 0),
+    [incompleteProductGroups]
+  );
+
+  // Strictly balanced ready-to-ship products (completeSets > 0 && zero missing boxes)
+  const readyProductGroups = useMemo(() => {
+    return products
+      .map((prod) => {
+        const setStatus = calculateCompleteSet(prod);
+        const isStrictlyReady =
+          setStatus.completeSets > 0 && setStatus.missingPackagesToReachMax.length === 0;
+        if (!isStrictlyReady) return null;
+
+        const sortedPackages = [...prod.packages].sort((a, b) => a.koliIndex - b.koliIndex);
+        const totalPhysical = sortedPackages.reduce((sum, p) => sum + p.quantity, 0);
+
+        return {
+          product: prod,
+          completeSets: setStatus.completeSets,
+          totalPhysical,
+          packages: sortedPackages,
+        };
+      })
+      .filter((group): group is NonNullable<typeof group> => group !== null);
+  }, [products]);
+
+  const liveSelectedProduct = useMemo(() => {
+    if (!selectedProduct) return null;
+    return products.find((p) => p.id === selectedProduct.id) || selectedProduct;
+  }, [products, selectedProduct]);
 
   const normalizedSearch = searchTerm.trim().toLowerCase();
   const hasActiveSearch = normalizedSearch.length > 0;
 
-  // Filtered Products (strictly only returned when user types a search query)
-  const filteredProducts = useMemo(() => {
+  // Filtered Products + exact barcode-matched box IDs per product
+  const searchResults = useMemo(() => {
     if (!hasActiveSearch) return [];
 
-    return products.filter((prod) => {
-      // search match
-      const matchesSearch =
-        prod.name.toLowerCase().includes(normalizedSearch) ||
-        (prod.sku || '').toLowerCase().includes(normalizedSearch) ||
-        prod.category.toLowerCase().includes(normalizedSearch) ||
-        (prod.location || '').toLowerCase().includes(normalizedSearch) ||
-        prod.packages.some(
-          (pkg) =>
-            (pkg.barcode || '').toLowerCase().includes(normalizedSearch) ||
-            pkg.name.toLowerCase().includes(normalizedSearch)
-        );
+    return products
+      .map((prod) => {
+        const matchesMeta =
+          prod.name.toLowerCase().includes(normalizedSearch) ||
+          (prod.sku || '').toLowerCase().includes(normalizedSearch) ||
+          prod.category.toLowerCase().includes(normalizedSearch) ||
+          (prod.location || '').toLowerCase().includes(normalizedSearch) ||
+          prod.packages.some((pkg) => pkg.name.toLowerCase().includes(normalizedSearch));
 
-      // category match
-      const matchesCategory = categoryFilter === 'ALL' || prod.category === categoryFilter;
+        const matchedBarcodePkgs = prod.packages.filter((pkg) => {
+          const bc = (pkg.barcode || '').trim().toLowerCase();
+          return bc !== '' && bc.includes(normalizedSearch);
+        });
 
-      // stock status match
-      const setStatus = calculateCompleteSet(prod);
-      const isIncomplete = setStatus.missingPackagesToReachMax.length > 0 || setStatus.completeSets === 0;
+        const exactBarcodePkgs = prod.packages.filter((pkg) => {
+          const bc = (pkg.barcode || '').trim().toLowerCase();
+          return bc !== '' && bc === normalizedSearch;
+        });
 
-      const matchesStatus =
-        stockStatusFilter === 'ALL' ||
-        (stockStatusFilter === 'READY' && setStatus.completeSets > 0) ||
-        (stockStatusFilter === 'INCOMPLETE' && isIncomplete);
+        const matchesSearch = matchesMeta || matchedBarcodePkgs.length > 0;
+        if (!matchesSearch) return null;
 
-      return matchesSearch && matchesCategory && matchesStatus;
-    });
+        // category match
+        const matchesCategory = categoryFilter === 'ALL' || prod.category === categoryFilter;
+        if (!matchesCategory) return null;
+
+        // stock status match (uses unified missing-box rule)
+        const setStatus = calculateCompleteSet(prod);
+        const isIncomplete =
+          setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
+
+        const matchesStatus =
+          stockStatusFilter === 'ALL' ||
+          (stockStatusFilter === 'READY' &&
+            setStatus.completeSets > 0 &&
+            setStatus.missingPackagesToReachMax.length === 0) ||
+          (stockStatusFilter === 'INCOMPLETE' && isIncomplete);
+
+        if (!matchesStatus) return null;
+
+        // When searching by a specific box barcode, isolate only matching box(es)
+        let matchedKoliIds: string[] | undefined;
+        if (exactBarcodePkgs.length > 0) {
+          matchedKoliIds = exactBarcodePkgs.map((p) => p.koliId);
+        } else if (matchedBarcodePkgs.length > 0 && !matchesMeta) {
+          matchedKoliIds = matchedBarcodePkgs.map((p) => p.koliId);
+        }
+
+        return { product: prod, matchedKoliIds };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   }, [products, normalizedSearch, hasActiveSearch, categoryFilter, stockStatusFilter]);
+
+  const filteredProducts = useMemo(() => searchResults.map((r) => r.product), [searchResults]);
+
+  const toggleShowAllPackages = (productId: string) => {
+    setExpandedProductIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) {
+        next.delete(productId);
+      } else {
+        next.add(productId);
+      }
+      return next;
+    });
+  };
 
   return (
     <div className="min-h-screen bg-gray-100/80 text-gray-900 flex flex-col w-full max-w-full overflow-x-hidden">
@@ -530,21 +662,33 @@ export default function App() {
               </div>
             </div>
 
-            {/* Card 2: Hazır Sevk Edilebilir Tam Set */}
-            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
-              <div className="p-3 bg-emerald-500/10 text-emerald-600 rounded-xl">
+            {/* Card 2: Hazır Sevk Edilebilir Tam Set (Tıklanınca Sevke Hazır listesini açar) */}
+            <button
+              type="button"
+              onClick={() => setActiveSection('READY')}
+              className={`text-left rounded-2xl p-4 sm:p-5 border shadow-sm flex items-center space-x-4 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                activeSection === 'READY'
+                  ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-500/30'
+                  : readyProductGroups.length > 0
+                  ? 'bg-white border-emerald-200/80 hover:border-emerald-300 hover:bg-emerald-50/40'
+                  : 'bg-white border-gray-200 hover:border-gray-300'
+              }`}
+            >
+              <div className="p-3 bg-emerald-500/10 text-emerald-600 rounded-xl shrink-0">
                 <PackageCheck className="w-6 h-6 stroke-[2.5]" />
               </div>
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-gray-500">
+              <div className="min-w-0">
+                <div className="text-xs font-bold uppercase tracking-wider text-gray-500 truncate">
                   SEVK EDİLEBİLİR TAM SET
                 </div>
-                <div className="text-xl sm:text-2xl font-black text-emerald-700 mt-0.5">
+                <div className="text-xl sm:text-2xl font-black text-emerald-700 mt-0.5 tabular-nums">
                   {stats.totalCompleteSets}{' '}
-                  <span className="text-sm font-normal text-gray-500">Takım Hazır</span>
+                  <span className="text-sm font-normal text-gray-500">
+                    Takım Hazır ({readyProductGroups.length} Ürün)
+                  </span>
                 </div>
               </div>
-            </div>
+            </button>
 
             {/* Card 3: Fiziksel Koli Adedi */}
             <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
@@ -611,14 +755,14 @@ export default function App() {
                 className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                   activeSection === 'MISSING'
                     ? 'bg-white text-rose-700 shadow-sm'
-                    : missingList.length > 0
+                    : incompleteProductGroups.length > 0
                     ? 'text-rose-700 hover:text-rose-800'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
                 <span>Eksik Koliler</span>
-                <span className="tabular-nums opacity-80">({missingList.length})</span>
+                <span className="tabular-nums opacity-80">({incompleteProductGroups.length})</span>
               </button>
             </div>
           </div>
@@ -627,7 +771,7 @@ export default function App() {
         {activeSection === 'SEARCH' ? (
           <>
             {/* Missing Packages Warning Banner */}
-            {missingList.length > 0 && (
+            {incompleteProductGroups.length > 0 && (
               <section aria-label="Eksik Koli Uyarısı">
                 <div className="bg-rose-50/90 border border-rose-200 rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-start sm:items-center gap-3 min-w-0">
@@ -639,7 +783,7 @@ export default function App() {
                         Depoda eksik koli var
                       </p>
                       <p className="text-xs text-rose-700 mt-0.5 tabular-nums">
-                        {stats.incompleteProductsCount} takımda toplam {missingList.length} eksik koli kalemi tamamlanmayı bekliyor.
+                        {incompleteProductGroups.length} üründe toplam {totalMissingBoxEntries} eksik koli kalemi incelenmeyi bekliyor.
                       </p>
                     </div>
                   </div>
@@ -799,8 +943,15 @@ export default function App() {
                 <span className="text-gray-500 text-xs font-semibold tabular-nums">
                   ·{' '}
                   {viewMode === 'PACKAGES_ONLY'
-                    ? filteredProducts.reduce((sum, p) => sum + p.packages.length, 0)
-                    : filteredProducts.length}{' '}
+                    ? searchResults.reduce((sum, { product: p, matchedKoliIds }) => {
+                        const isFiltered =
+                          matchedKoliIds &&
+                          matchedKoliIds.length > 0 &&
+                          matchedKoliIds.length < p.packages.length &&
+                          !expandedProductIds.has(p.id);
+                        return sum + (isFiltered ? matchedKoliIds.length : p.packages.length);
+                      }, 0)
+                    : searchResults.length}{' '}
                   sonuç
                 </span>
               </h2>
@@ -843,30 +994,71 @@ export default function App() {
             </div>
           ) : viewMode === 'PACKAGES_ONLY' ? (
             /* Koli Olarak Gör (Liste Görünümü) */
-            <div className="bg-white rounded-2xl border border-gray-200/80 overflow-hidden shadow-sm">
-              <div className="overflow-x-auto w-full">
-                <table className="w-full min-w-[620px] text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-gray-50 border-b border-gray-200 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
-                      <th className="p-4">Kategori / Ürün Adı</th>
-                      <th className="p-4">Koli İndeksi</th>
-                      <th className="p-4">Koli Tanımı</th>
-                      <th className="p-4">Barkod No</th>
-                      <th className="p-4 text-center">Stok Durumu</th>
-                      <th className="p-4 text-center">Stok Adedi</th>
-                      <th className="p-4 text-right">Stok Güncelle</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-150">
-                    {filteredProducts.flatMap(prod => {
-                      const setStatus = calculateCompleteSet(prod);
-                      return prod.packages.map(pkg => {
-                        const isMissing = setStatus.missingPackagesToReachMax.some(
-                          m => m.koliIndex === pkg.koliIndex
+            <div className="space-y-2.5">
+              {searchResults.some(
+                ({ product: p, matchedKoliIds }) =>
+                  matchedKoliIds && matchedKoliIds.length > 0 && matchedKoliIds.length < p.packages.length
+              ) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+                  <span className="text-amber-900 font-semibold">
+                    Barkod araması için eşleşen koliler gösteriliyor.
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {searchResults
+                      .filter(
+                        ({ product: p, matchedKoliIds }) =>
+                          matchedKoliIds && matchedKoliIds.length > 0 && matchedKoliIds.length < p.packages.length
+                      )
+                      .map(({ product: p }) => {
+                        const isExpanded = expandedProductIds.has(p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => toggleShowAllPackages(p.id)}
+                            className="font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer"
+                          >
+                            {isExpanded
+                              ? `${p.name}: Sadece Eşleşen Koli`
+                              : `${p.name}: Tüm Kolileri Gör`}
+                          </button>
                         );
-                        return { prod, pkg, setStatus, isMissing };
-                      });
-                    }).map(({ prod, pkg, setStatus, isMissing }) => (
+                      })}
+                  </div>
+                </div>
+              )}
+              <div className="bg-white rounded-2xl border border-gray-200/80 overflow-hidden shadow-sm">
+                <div className="overflow-x-auto w-full">
+                  <table className="w-full min-w-[620px] text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-gray-50 border-b border-gray-200 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
+                        <th className="p-4">Kategori / Ürün Adı</th>
+                        <th className="p-4">Koli İndeksi</th>
+                        <th className="p-4">Koli Tanımı</th>
+                        <th className="p-4">Barkod No</th>
+                        <th className="p-4 text-center">Stok Durumu</th>
+                        <th className="p-4 text-center">Stok Adedi</th>
+                        <th className="p-4 text-right">Stok Güncelle</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-150">
+                      {searchResults.flatMap(({ product: prod, matchedKoliIds }) => {
+                        const setStatus = calculateCompleteSet(prod);
+                        const isFiltered =
+                          matchedKoliIds &&
+                          matchedKoliIds.length > 0 &&
+                          matchedKoliIds.length < prod.packages.length &&
+                          !expandedProductIds.has(prod.id);
+                        const pkgsToShow = isFiltered
+                          ? prod.packages.filter((p) => matchedKoliIds.includes(p.koliId))
+                          : prod.packages;
+                        return pkgsToShow.map((pkg) => {
+                          const isMissing = setStatus.missingPackagesToReachMax.some(
+                            (m) => m.koliIndex === pkg.koliIndex
+                          );
+                          return { prod, pkg, setStatus, isMissing };
+                        });
+                      }).map(({ prod, pkg, isMissing }) => (
                       <tr key={pkg.koliId} className={`hover:bg-gray-50/50 transition-colors ${isMissing ? 'bg-rose-50/20' : ''}`}>
                         <td className="p-4">
                           <div className="font-semibold text-gray-900">{prod.name}</div>
@@ -922,6 +1114,7 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
+              </div>
             </div>
           ) : viewMode === 'PRODUCT_ONLY' ? (
             /* Sadece Ürün Stoğu Görünümü (Sade Alt Alta Liste) */
@@ -943,7 +1136,8 @@ export default function App() {
                     {filteredProducts.map((prod) => {
                       const setStatus = calculateCompleteSet(prod);
                       const totalPhysical = prod.packages.reduce((sum, p) => sum + p.quantity, 0);
-                      const hasMissing = setStatus.missingPackagesToReachMax.length > 0;
+                      const hasMissing =
+                        setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
 
                       return (
                         <tr key={prod.id} className="hover:bg-gray-50/60 transition-colors">
@@ -1020,11 +1214,14 @@ export default function App() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
-              {filteredProducts.map((prod) => (
+              {searchResults.map(({ product: prod, matchedKoliIds }) => (
                 <ProductCard
                   key={prod.id}
                   product={prod}
                   viewMode={viewMode}
+                  matchedKoliIds={matchedKoliIds}
+                  isShowingAllPackages={expandedProductIds.has(prod.id)}
+                  onToggleShowAllPackages={() => toggleShowAllPackages(prod.id)}
                   onEdit={(p) => {
                     setEditingProduct(p);
                     setIsAddModalOpen(true);
@@ -1043,25 +1240,25 @@ export default function App() {
         </section>
 
           </>
-        ) : (
-          /* Dedicated Separate Section: Eksik Koliler Listesi */
-          <section aria-label="Eksik Koliler Listesi">
+        ) : activeSection === 'READY' ? (
+          /* Dedicated Separate Section: Sevke Hazır Ürünler (Yalnızca tam dengeli ve eksik olmayan ürünler) */
+          <section aria-label="Sevke Hazır Ürünler">
             <div className="bg-white rounded-2xl border border-gray-200 p-5 sm:p-6 shadow-sm">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4 mb-5">
                 <div>
                   <h2 className="text-base font-extrabold text-gray-900 tracking-tight flex items-center gap-2">
-                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
-                    <span>Eksik Koliler ve Tam Takım Tamamlama Listesi</span>
+                    <PackageCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                    <span>Sevke Hazır Ürünler (Tam Dengeli)</span>
                   </h2>
                   <p className="text-xs text-gray-500 mt-1">
-                    Takımların sevk edilmeye tam hazır olmasını engelleyen, stokta eksik kalan tüm koliler burada listelenir.
+                    Tüm kolileri eşit ve eksik kolisi olmayan, doğrudan sevkiyata hazır ürünler listelenir. Düzenlemek için kart üzerindeki butonu veya ilgili koliyi seçin.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => setActiveSection('SEARCH')}
-                    className="min-h-[40px] px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-200 transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[40px] px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-200 transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Aramaya Dön</span>
@@ -1069,7 +1266,133 @@ export default function App() {
                 </div>
               </div>
 
-              {missingList.length === 0 ? (
+              {readyProductGroups.length === 0 ? (
+                <div className="text-center py-10">
+                  <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3 text-gray-400 border border-gray-200">
+                    <PackageCheck className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-sm font-bold text-gray-800">
+                    Tam dengeli sevke hazır ürün bulunamadı
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+                    Şu anda tüm kolileri eşit miktarda ve en az 1 tam takımı bulunan ürün yok. Eksik kolileri dengelemek için Eksik Koliler bölümünü kontrol edebilirsiniz.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {readyProductGroups.map((group) => (
+                    <div
+                      key={group.product.id}
+                      className="rounded-2xl border border-emerald-200 bg-emerald-50/25 overflow-hidden flex flex-col"
+                    >
+                      {/* Product Group Header */}
+                      <div className="p-4 bg-white border-b border-emerald-100 flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 truncate">
+                            {group.product.category}
+                          </div>
+                          <h3
+                            className="text-sm sm:text-base font-extrabold text-gray-900 mt-0.5 truncate"
+                            title={group.product.name}
+                          >
+                            {group.product.name}
+                          </h3>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 tabular-nums">
+                            <span className="font-bold text-emerald-700">
+                              {group.completeSets} Takım Hazır
+                            </span>
+                            <span className="text-gray-300">·</span>
+                            <span>{group.packages.length} Koli Çeşidi</span>
+                            <span className="text-gray-300">·</span>
+                            <span>Toplam {group.totalPhysical} Koli</span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedProduct(group.product);
+                            setSelectedPackage(null);
+                            setIsAdjustModalOpen(true);
+                          }}
+                          className="min-h-[40px] px-3.5 py-2 bg-gray-900 hover:bg-gray-800 text-amber-400 text-xs font-bold rounded-xl transition whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Stok Düzenle
+                        </button>
+                      </div>
+
+                      {/* All Boxes Sorted */}
+                      <div className="p-3 space-y-2 flex-1">
+                        {group.packages.map((pkg) => (
+                          <button
+                            key={pkg.koliId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedProduct(group.product);
+                              setSelectedPackage(pkg);
+                              setIsAdjustModalOpen(true);
+                            }}
+                            className="w-full text-left bg-white hover:bg-emerald-50/70 border border-emerald-100 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3 transition cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 text-xs">
+                                <span className="font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0 tabular-nums">
+                                  {pkg.koliIndex}/{group.packages.length}
+                                </span>
+                                <span className="font-semibold text-gray-900 truncate">
+                                  {pkg.name}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-gray-500 font-mono mt-1 flex items-center gap-1">
+                                <Barcode className="w-3 h-3 text-gray-400 shrink-0" />
+                                <span className="truncate">{pkg.barcode || 'Barkodsuz'}</span>
+                              </div>
+                            </div>
+
+                            <div className="text-right shrink-0 tabular-nums">
+                              <div className="text-sm font-black text-gray-900 font-mono">
+                                {pkg.quantity} adet
+                              </div>
+                              <div className="text-[11px] font-bold text-emerald-700">
+                                Tam / Dengeli
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        ) : (
+          /* Dedicated Separate Section: Eksik Koliler Listesi (Ürün Başlığı Altında Tüm Koliler) */
+          <section aria-label="Eksik Koliler Listesi">
+            <div className="bg-white rounded-2xl border border-gray-200 p-5 sm:p-6 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4 mb-5">
+                <div>
+                  <h2 className="text-base font-extrabold text-gray-900 tracking-tight flex items-center gap-2">
+                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+                    <span>Eksik Koliler ve Ürün Bazlı Koli Durumu</span>
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Her eksik ürün kendi başlığı altında tüm kolileriyle sıralanır. Eksik ve tam kolileri karşılaştırabilir, stok düzenlemek için karttaki butona veya ilgili koliye tıklayabilirsiniz.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('SEARCH')}
+                    className="min-h-[40px] px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-200 transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Aramaya Dön</span>
+                  </button>
+                </div>
+              </div>
+
+              {incompleteProductGroups.length === 0 ? (
                 <div className="text-center py-10">
                   <div className="w-12 h-12 bg-emerald-50 rounded-full flex items-center justify-center mx-auto mb-3 text-emerald-600 border border-emerald-200">
                     <CheckCircle2 className="w-6 h-6" />
@@ -1083,59 +1406,120 @@ export default function App() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {missingList.map((item, idx) => (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {incompleteProductGroups.map((group) => (
                       <div
-                        key={`${item.product.id}-${item.koliIndex}-${idx}`}
-                        className="bg-rose-50/40 border border-rose-200 rounded-xl p-4 flex items-center justify-between gap-3 transition hover:border-rose-300"
+                        key={group.product.id}
+                        className="rounded-2xl border border-rose-200 bg-rose-50/20 overflow-hidden flex flex-col"
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[11px] font-semibold text-rose-700 truncate">
-                            {item.product.category}
+                        {/* Product Heading */}
+                        <div className="p-4 bg-white border-b border-rose-100 flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-rose-700 truncate">
+                              {group.product.category}
+                            </div>
+                            <h3
+                              className="text-sm sm:text-base font-extrabold text-gray-900 mt-0.5 truncate"
+                              title={group.product.name}
+                            >
+                              {group.product.name}
+                            </h3>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 tabular-nums">
+                              <span className="font-bold text-rose-700">
+                                {group.missingCountTotal > 0
+                                  ? `${group.missingCountTotal} Koli Eksik`
+                                  : 'Stok Yok (0 Takım)'}
+                              </span>
+                              <span className="text-gray-300">·</span>
+                              <span>{group.packages.length} Koli Toplam</span>
+                              <span className="text-gray-300">·</span>
+                              <span>{group.completeSets} Hazır Takım</span>
+                            </div>
                           </div>
-                          <h4 className="text-sm font-bold text-gray-900 mt-0.5 truncate" title={item.product.name}>
-                            {item.product.name}
-                          </h4>
-                          <div className="text-xs text-rose-900 font-semibold mt-1.5 flex items-center gap-1.5">
-                            <span className="font-mono font-bold text-rose-700 tabular-nums">
-                              {item.koliIndex}/{item.product.packages.length}
-                            </span>
-                            <span aria-hidden="true" className="text-rose-300">·</span>
-                            <span className="truncate">{item.koliName}</span>
-                          </div>
-                          <div className="text-[11px] text-gray-500 font-mono mt-1 flex items-center gap-1">
-                            <Barcode className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                            <span className="truncate">{item.barcode || 'Barkodsuz'}</span>
-                          </div>
-                        </div>
 
-                        <div className="flex items-center gap-3 shrink-0">
-                          <div className="text-right tabular-nums">
-                            <div className="text-xs font-medium text-gray-600">
-                              Mevcut: <strong className="text-gray-900 font-mono">{item.currentQty}</strong>
-                            </div>
-                            <div className="text-xs font-bold text-rose-700 mt-0.5">
-                              Eksik: <span className="font-mono">-{item.missingCount}</span>
-                            </div>
-                            <div className="text-[11px] text-gray-500 mt-0.5">
-                              Hedef: {item.targetQty}
-                            </div>
-                          </div>
                           <button
                             type="button"
-                            onClick={() => handleQuickCardAdjust(item.product, item.pkg, 1)}
-                            className="min-h-[44px] min-w-[44px] px-3 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl shadow-xs transition active:scale-95 text-xs font-bold flex items-center justify-center"
-                            title="Eksik koliyi tamamlamak için +1 ekle"
+                            onClick={() => {
+                              setSelectedProduct(group.product);
+                              setSelectedPackage(null);
+                              setIsAdjustModalOpen(true);
+                            }}
+                            className="min-h-[40px] px-3.5 py-2 bg-gray-900 hover:bg-gray-800 text-amber-400 text-xs font-bold rounded-xl transition whitespace-nowrap shrink-0 cursor-pointer"
                           >
-                            +1
+                            Stok Düzenle
                           </button>
+                        </div>
+
+                        {/* ALL Boxes for this Product */}
+                        <div className="p-3 space-y-2 flex-1">
+                          {group.packages.map(({ pkg, isMissing, missingCount, targetQty }) => (
+                            <button
+                              key={pkg.koliId}
+                              type="button"
+                              onClick={() => {
+                                setSelectedProduct(group.product);
+                                setSelectedPackage(pkg);
+                                setIsAdjustModalOpen(true);
+                              }}
+                              className={`w-full text-left rounded-xl px-3.5 py-2.5 border flex items-center justify-between gap-3 transition cursor-pointer ${
+                                isMissing
+                                  ? 'bg-rose-50/90 hover:bg-rose-100/80 border-rose-200'
+                                  : 'bg-white hover:bg-emerald-50/60 border-emerald-200/80'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 text-xs">
+                                  <span
+                                    className={`font-mono font-bold px-1.5 py-0.5 rounded shrink-0 tabular-nums ${
+                                      isMissing
+                                        ? 'bg-rose-600 text-white'
+                                        : 'bg-emerald-600 text-white'
+                                    }`}
+                                  >
+                                    {pkg.koliIndex}/{group.packages.length}
+                                  </span>
+                                  <span className="font-semibold text-gray-900 truncate">
+                                    {pkg.name}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                      isMissing
+                                        ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                    }`}
+                                  >
+                                    {isMissing ? 'Eksik' : 'Tamam'}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-gray-500 font-mono mt-1 flex items-center gap-1">
+                                  <Barcode className="w-3 h-3 text-gray-400 shrink-0" />
+                                  <span className="truncate">{pkg.barcode || 'Barkodsuz'}</span>
+                                </div>
+                              </div>
+
+                              <div className="text-right shrink-0 tabular-nums">
+                                <div className="text-sm font-black text-gray-900 font-mono">
+                                  {pkg.quantity} adet
+                                </div>
+                                {isMissing ? (
+                                  <div className="text-[11px] font-bold text-rose-700">
+                                    -{missingCount} eksik (Hedef: {targetQty})
+                                  </div>
+                                ) : (
+                                  <div className="text-[11px] font-bold text-emerald-700">
+                                    Tamam
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+                          ))}
                         </div>
                       </div>
                     ))}
                   </div>
 
                   <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-rose-950/90 leading-relaxed">
-                    <strong>Depo Notu:</strong> Yukarıdaki kolilerden ekleme yaparak yarım kalan mobilya takımlarını sevkiyata hazır tam set haline getirebilirsiniz. Her tamamlama doğrudan <strong>Hazır Sevk Edilebilir Takım</strong> sayınızı artırır.
+                    <strong>Depo Notu:</strong> Eksik kolisi bulunan ürünlerin tüm kolileri tek başlık altında sıralanmıştır. Bir ürünün veya tekil kolinin stoğunu güncellemek için üzerine tıklayabilirsiniz.
                   </div>
                 </div>
               )}
@@ -1182,6 +1566,7 @@ export default function App() {
         onClose={() => setIsQuickScanOpen(false)}
         products={products}
         onScanAction={handleScanAction}
+        onAssignBarcodeToPackage={handleAssignBarcodeToPackage}
         onOpenAddProductWithBarcode={(barcode) => {
           setEditingProduct(null);
           setInitialBarcodeForAdd(barcode);
@@ -1203,7 +1588,7 @@ export default function App() {
         isOpen={isPrintModalOpen}
         onClose={() => setIsPrintModalOpen(false)}
         products={products}
-        selectedProduct={selectedProduct}
+        selectedProduct={liveSelectedProduct}
         selectedPackage={selectedPackage}
       />
 
@@ -1229,7 +1614,7 @@ export default function App() {
           setSelectedProduct(null);
           setSelectedPackage(null);
         }}
-        product={selectedProduct}
+        product={liveSelectedProduct}
         selectedPackage={selectedPackage}
         onConfirmAdjustment={handleConfirmAdjustment}
       />

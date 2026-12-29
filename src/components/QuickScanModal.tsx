@@ -45,6 +45,11 @@ interface QuickScanModalProps {
     source: 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL',
     targetQty?: number
   ) => { updatedProduct: Product; logItem: StockLogItem | null };
+  onAssignBarcodeToPackage?: (
+    productId: string,
+    koliId: string,
+    barcode: string
+  ) => { updatedProduct: Product; updatedPkg: PackageItem } | null;
   onOpenAddProductWithBarcode?: (barcode: string) => void;
   onOpenEditProduct?: (product: Product) => void;
   onOpenStockAdjust?: (product: Product, pkg: PackageItem) => void;
@@ -78,6 +83,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   onClose,
   products,
   onScanAction,
+  onAssignBarcodeToPackage,
   onOpenAddProductWithBarcode,
   onOpenEditProduct,
 }) => {
@@ -107,10 +113,40 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
 
   // Inline custom stock adjust for last scanned item
   const [inlineQtyInput, setInlineQtyInput] = useState<string>('');
+  const [scanWarning, setScanWarning] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamControlRef = useRef<CameraStreamControl | null>(null);
+  const cameraSessionIdRef = useRef<number>(0);
+
+  // Refs to prevent stale closures inside continuous live camera callbacks
+  const productsRef = useRef<Product[]>(products);
+  const scanModeRef = useRef<ScanActionType>(scanMode);
+  const targetSetQtyRef = useRef<string>(targetSetQty);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  const inputSourceRef = useRef<'CAMERA' | 'USB_KEYBOARD'>(inputSource);
+  const unmatchedBarcodeRef = useRef<string | null>(unmatchedBarcode);
+
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
+  useEffect(() => {
+    scanModeRef.current = scanMode;
+    setScanWarning(null);
+  }, [scanMode]);
+  useEffect(() => {
+    targetSetQtyRef.current = targetSetQty;
+  }, [targetSetQty]);
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+  useEffect(() => {
+    inputSourceRef.current = inputSource;
+  }, [inputSource]);
+  useEffect(() => {
+    unmatchedBarcodeRef.current = unmatchedBarcode;
+  }, [unmatchedBarcode]);
 
   // Pick device-appropriate default source every time modal opens
   useEffect(() => {
@@ -119,6 +155,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
       setCameraError(null);
       setIsPermissionDenied(false);
       setShowResultOverlay(false);
+      setScanWarning(null);
     }
   }, [isOpen]);
 
@@ -155,6 +192,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   }, [isOpen, inputSource]);
 
   const stopCamera = () => {
+    cameraSessionIdRef.current += 1;
     if (streamControlRef.current) {
       try {
         streamControlRef.current.stop();
@@ -171,9 +209,11 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     setCameraError(null);
     setIsPermissionDenied(false);
     stopCamera();
+    const mySessionId = cameraSessionIdRef.current;
 
     if (!videoRef.current) {
       await new Promise((r) => setTimeout(r, 120));
+      if (mySessionId !== cameraSessionIdRef.current) return;
       if (!videoRef.current) {
         console.warn('Video element ref not mounted yet.');
         return;
@@ -185,6 +225,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
         const permissionStatus = await navigator.permissions.query({
           name: 'camera' as PermissionName,
         });
+        if (mySessionId !== cameraSessionIdRef.current) return;
         if (permissionStatus.state === 'denied') {
           setIsPermissionDenied(true);
           setCameraError(
@@ -200,12 +241,15 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
 
     try {
       const devices = await getCameraDevices();
+      if (mySessionId !== cameraSessionIdRef.current) return;
       if (devices && devices.length > 0) {
         setAvailableCameras(devices);
       }
     } catch (e) {
       console.warn('Initial camera enumeration warning:', e);
     }
+
+    if (mySessionId !== cameraSessionIdRef.current || !videoRef.current) return;
 
     const activeSel = targetCameraId || selectedCameraId || 'environment';
     const cameraFacingMode = activeSel === 'user' ? 'user' : 'environment';
@@ -215,6 +259,14 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
       const control = await startCameraStream(
         videoRef.current,
         (scannedCode) => {
+          if (mySessionId !== cameraSessionIdRef.current) return;
+          // Pause repeating buzz if the same unmatched barcode overlay is already open
+          if (
+            unmatchedBarcodeRef.current &&
+            unmatchedBarcodeRef.current.toLowerCase().trim() === scannedCode.toLowerCase().trim()
+          ) {
+            return;
+          }
           if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
             try {
               navigator.vibrate(80);
@@ -227,6 +279,16 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
         cameraFacingMode,
         deviceId
       );
+
+      // If modal closed or camera switched while stream was initializing, stop it immediately
+      if (mySessionId !== cameraSessionIdRef.current) {
+        try {
+          control.stop();
+        } catch {
+          // ignore
+        }
+        return;
+      }
 
       streamControlRef.current = control;
       setIsCameraActive(true);
@@ -301,22 +363,27 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     scannedBarcode: string,
     source: 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL'
   ) => {
-    if (!scannedBarcode) return;
+    const cleanInput = scannedBarcode.trim();
+    if (!cleanInput) return;
+
+    const currentMode = scanModeRef.current;
+    const currentProducts = productsRef.current;
+    const currentSound = soundEnabledRef.current;
+    const currentTargetStr = targetSetQtyRef.current;
+
+    setScanWarning(null);
     setNotFoundAlert(null);
     setUnmatchedBarcode(null);
     setShowAssignDrawer(false);
 
     let foundProduct: Product | undefined;
     let foundPkg: PackageItem | undefined;
-    const query = scannedBarcode.toLowerCase().trim();
+    const query = cleanInput.toLowerCase();
 
-    for (const prod of products) {
+    for (const prod of currentProducts) {
       for (const pkg of prod.packages) {
-        if (
-          (pkg.barcode || '').toLowerCase() === query ||
-          pkg.koliId.toLowerCase() === query ||
-          (prod.sku && prod.sku.toLowerCase() === query)
-        ) {
+        const pkgBarcode = (pkg.barcode || '').trim().toLowerCase();
+        if (pkgBarcode !== '' && pkgBarcode === query) {
           foundProduct = prod;
           foundPkg = pkg;
           break;
@@ -325,26 +392,67 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
       if (foundProduct) break;
     }
 
+    // Fallback: match koliId or non-empty SKU
     if (!foundProduct || !foundPkg) {
-      if (soundEnabled) soundEffects.playErrorBuzz();
-      setNotFoundAlert(`"${scannedBarcode}" barkoduna sahip koli bulunamadı.`);
-      setUnmatchedBarcode(scannedBarcode);
+      for (const prod of currentProducts) {
+        const prodSku = (prod.sku || '').trim().toLowerCase();
+        for (const pkg of prod.packages) {
+          if (
+            pkg.koliId.toLowerCase() === query ||
+            (prodSku !== '' && prodSku === query)
+          ) {
+            foundProduct = prod;
+            foundPkg = pkg;
+            break;
+          }
+        }
+        if (foundProduct) break;
+      }
+    }
+
+    if (!foundProduct || !foundPkg) {
+      if (currentSound) soundEffects.playErrorBuzz();
+      setNotFoundAlert(`"${cleanInput}" barkoduna sahip koli bulunamadı.`);
+      setUnmatchedBarcode(cleanInput);
       setShowResultOverlay(true);
       setManualBarcode('');
       return;
     }
 
-    if (soundEnabled) {
-      if (scanMode === 'OUT') {
+    let parsedTargetVal: number | undefined;
+    if (currentMode === 'SET') {
+      const trimmedTarget = currentTargetStr.trim();
+      const parsed = trimmedTarget === '' ? NaN : parseInt(trimmedTarget, 10);
+      if (Number.isNaN(parsed) || parsed < 0) {
+        if (currentSound) soundEffects.playErrorBuzz();
+        setScanWarning('Miktar modu için geçerli bir hedef adet (0 veya üzeri) giriniz.');
+        return;
+      }
+      parsedTargetVal = parsed;
+    }
+
+    if (currentSound) {
+      if (currentMode === 'OUT' && foundPkg.quantity > 0) {
         soundEffects.playOutBeep();
+      } else if (currentMode === 'OUT' && foundPkg.quantity <= 0) {
+        soundEffects.playErrorBuzz();
       } else {
         soundEffects.playSuccessBeep();
       }
     }
 
     const oldQty = foundPkg.quantity;
-    const targetVal = scanMode === 'SET' && targetSetQty ? parseInt(targetSetQty, 10) : undefined;
-    const { updatedProduct } = onScanAction(foundProduct, foundPkg, scanMode, source, targetVal);
+    if (currentMode === 'OUT' && oldQty <= 0) {
+      setScanWarning(`${foundProduct.name} (${foundPkg.name}) stoğu zaten 0 adet.`);
+    }
+
+    const { updatedProduct } = onScanAction(
+      foundProduct,
+      foundPkg,
+      currentMode,
+      source,
+      parsedTargetVal
+    );
 
     const setStatus = calculateCompleteSet(updatedProduct);
     const updatedPkg = updatedProduct.packages.find((p) => p.koliId === foundPkg.koliId) || foundPkg;
@@ -352,7 +460,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     const result: LastScanResult = {
       product: updatedProduct,
       pkg: updatedPkg,
-      actionType: scanMode,
+      actionType: currentMode,
       oldQty,
       newQty: updatedPkg.quantity,
       completeSets: setStatus.completeSets,
@@ -370,7 +478,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     setSessionScans((prev) => [result, ...prev.slice(0, 19)]);
     setManualBarcode('');
 
-    if (inputSource === 'USB_KEYBOARD') {
+    if (inputSourceRef.current === 'USB_KEYBOARD') {
       inputRef.current?.focus();
     }
   };
@@ -383,18 +491,40 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
 
   const handleQuickCardAction = (action: 'IN' | 'OUT' | 'SET', customVal?: number) => {
     if (!lastScan) return;
-    const { product, pkg } = lastScan;
-    const targetValue = action === 'SET' ? customVal : undefined;
+    const liveProduct =
+      productsRef.current.find((p) => p.id === lastScan.product.id) || lastScan.product;
+    const livePkg =
+      liveProduct.packages.find((p) => p.koliId === lastScan.pkg.koliId) || lastScan.pkg;
 
-    const { updatedProduct } = onScanAction(product, pkg, action, 'MANUAL', targetValue);
+    if (action === 'OUT' && livePkg.quantity <= 0) {
+      if (soundEnabledRef.current) soundEffects.playErrorBuzz();
+      setScanWarning(`${liveProduct.name} (${livePkg.name}) stoğu zaten 0 adet.`);
+      return;
+    }
+
+    if (action === 'SET' && (typeof customVal !== 'number' || Number.isNaN(customVal) || customVal < 0)) {
+      setScanWarning('Geçerli bir hedef adet (0 veya üzeri) giriniz.');
+      return;
+    }
+
+    setScanWarning(null);
+    if (soundEnabledRef.current) {
+      if (action === 'OUT') soundEffects.playOutBeep();
+      else soundEffects.playSuccessBeep();
+    }
+
+    const oldQty = livePkg.quantity;
+    const targetValue = action === 'SET' ? Math.floor(customVal!) : undefined;
+
+    const { updatedProduct } = onScanAction(liveProduct, livePkg, action, 'MANUAL', targetValue);
     const setStatus = calculateCompleteSet(updatedProduct);
-    const updatedPkg = updatedProduct.packages.find((p) => p.koliId === pkg.koliId) || pkg;
+    const updatedPkg = updatedProduct.packages.find((p) => p.koliId === livePkg.koliId) || livePkg;
 
     const newResult: LastScanResult = {
       product: updatedProduct,
       pkg: updatedPkg,
       actionType: action,
-      oldQty: pkg.quantity,
+      oldQty,
       newQty: updatedPkg.quantity,
       completeSets: setStatus.completeSets,
       missingPackages: setStatus.missingPackagesForNextSet,
@@ -410,37 +540,45 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     setInlineQtyInput(updatedPkg.quantity.toString());
     setSessionScans((prev) => [
       newResult,
-      ...prev.filter((s) => s.pkg.koliId !== pkg.koliId).slice(0, 19),
+      ...prev.filter((s) => s.pkg.koliId !== livePkg.koliId).slice(0, 19),
     ]);
   };
 
   const handleAssignBarcodeToPackage = () => {
     if (!unmatchedBarcode || !selectedAssignProdId || !selectedAssignKoliId) return;
 
-    const targetProd = products.find((p) => p.id === selectedAssignProdId);
+    const cleanBarcode = unmatchedBarcode.trim();
+    const targetProd = productsRef.current.find((p) => p.id === selectedAssignProdId);
     if (!targetProd) return;
 
     const targetPkg = targetProd.packages.find((p) => p.koliId === selectedAssignKoliId);
     if (!targetPkg) return;
 
-    const updatedPackages = targetProd.packages.map((pkg) =>
-      pkg.koliId === selectedAssignKoliId ? { ...pkg, barcode: unmatchedBarcode } : pkg
-    );
+    let finalProd: Product;
+    let finalPkg: PackageItem;
 
-    const updatedProduct: Product = {
-      ...targetProd,
-      packages: updatedPackages,
-      updatedAt: new Date().toISOString(),
-    };
+    if (onAssignBarcodeToPackage) {
+      const assigned = onAssignBarcodeToPackage(
+        selectedAssignProdId,
+        selectedAssignKoliId,
+        cleanBarcode
+      );
+      if (!assigned) return;
+      finalProd = assigned.updatedProduct;
+      finalPkg = assigned.updatedPkg;
+    } else {
+      finalPkg = { ...targetPkg, barcode: cleanBarcode };
+      finalProd = {
+        ...targetProd,
+        packages: targetProd.packages.map((p) =>
+          p.koliId === selectedAssignKoliId ? finalPkg : p
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+    }
 
-    const { updatedProduct: finalProd } = onScanAction(
-      updatedProduct,
-      { ...targetPkg, barcode: unmatchedBarcode },
-      'INFO',
-      'MANUAL'
-    );
+    if (soundEnabledRef.current) soundEffects.playSuccessBeep();
     const setStatus = calculateCompleteSet(finalProd);
-    const finalPkg = finalProd.packages.find((p) => p.koliId === selectedAssignKoliId) || targetPkg;
 
     const result: LastScanResult = {
       product: finalProd,
@@ -458,10 +596,12 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     };
 
     setLastScan(result);
+    setInlineQtyInput(finalPkg.quantity.toString());
     setShowResultOverlay(true);
     setNotFoundAlert(null);
     setUnmatchedBarcode(null);
     setShowAssignDrawer(false);
+    setScanWarning(null);
   };
 
   if (!isOpen) return null;
@@ -884,6 +1024,37 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
               <span>Sorgula</span>
             </button>
           </div>
+
+          {/* Target Qty Input directly visible in Camera mode when Miktar (SET) is selected */}
+          {isCameraMode && scanMode === 'SET' && (
+            <div className="mt-2 flex items-center gap-2">
+              <label
+                htmlFor="camera-target-qty"
+                className="text-[11px] font-bold text-purple-300 sm:text-purple-800 whitespace-nowrap"
+              >
+                Hedef Adet:
+              </label>
+              <input
+                id="camera-target-qty"
+                type="number"
+                min="0"
+                value={targetSetQty}
+                onChange={(e) => {
+                  setTargetSetQty(e.target.value);
+                  setScanWarning(null);
+                }}
+                placeholder="Örn: 5"
+                className="flex-1 min-h-[38px] px-3 py-1 rounded-xl border border-purple-500/70 bg-gray-900 sm:bg-white text-white sm:text-gray-900 text-sm font-mono font-bold focus:outline-none focus:border-purple-400"
+              />
+            </div>
+          )}
+
+          {scanWarning && (
+            <div className="mt-2 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-200 sm:bg-amber-50 sm:text-amber-900 sm:border-amber-300 text-xs font-semibold flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>{scanWarning}</span>
+            </div>
+          )}
         </div>
 
         {/* Desktop Source Tabs (hidden on mobile camera mode to maximize viewfinder) */}

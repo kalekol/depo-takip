@@ -17,6 +17,9 @@ import {
 interface ProductCardProps {
   product: Product;
   viewMode?: 'BOTH' | 'PRODUCT_ONLY' | 'PACKAGES_ONLY';
+  matchedKoliIds?: string[];
+  isShowingAllPackages?: boolean;
+  onToggleShowAllPackages?: () => void;
   onEdit: (product: Product) => void;
   onDelete: (product: Product) => void;
   onOpenAdjust: (product: Product, pkg?: PackageItem) => void;
@@ -26,6 +29,9 @@ interface ProductCardProps {
 export const ProductCard: React.FC<ProductCardProps> = ({
   product,
   viewMode = 'BOTH',
+  matchedKoliIds,
+  isShowingAllPackages = false,
+  onToggleShowAllPackages,
   onEdit,
   onDelete,
   onOpenAdjust,
@@ -33,7 +39,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 }) => {
   const setStatus = calculateCompleteSet(product);
   const totalBoxes = product.packages.reduce((sum, p) => sum + p.quantity, 0);
-  const hasMissingPackages = setStatus.missingPackagesToReachMax.length > 0;
+  const hasMissingPackages =
+    setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
+  const isOutOfStockAllZero = setStatus.maxPackageQty === 0;
+
+  const hasBarcodeFilter =
+    Boolean(matchedKoliIds && matchedKoliIds.length > 0 && matchedKoliIds.length < product.packages.length);
+  const isFilteredToMatched = hasBarcodeFilter && !isShowingAllPackages;
+  const visiblePackages = isFilteredToMatched
+    ? product.packages.filter((pkg) => matchedKoliIds!.includes(pkg.koliId))
+    : product.packages;
 
   // If viewMode is 'PACKAGES_ONLY', render only the koli boxes
   if (viewMode === 'PACKAGES_ONLY') {
@@ -54,8 +69,25 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </div>
         </div>
 
+        {hasBarcodeFilter && onToggleShowAllPackages && (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px]">
+            <span className="text-amber-900 font-semibold">
+              {isFilteredToMatched
+                ? `Eşleşen koli (${visiblePackages.length}/${product.packages.length})`
+                : `Tüm koliler (${product.packages.length})`}
+            </span>
+            <button
+              type="button"
+              onClick={onToggleShowAllPackages}
+              className="font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer shrink-0"
+            >
+              {isFilteredToMatched ? 'Tüm Kolileri Gör' : 'Sadece Eşleşen Koli'}
+            </button>
+          </div>
+        )}
+
         <div className="space-y-1">
-          {product.packages.map((pkg) => {
+          {visiblePackages.map((pkg) => {
             const isMissing = setStatus.missingPackagesToReachMax.some(
               (m) => m.koliIndex === pkg.koliIndex
             );
@@ -140,6 +172,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               <span className="text-emerald-700 font-semibold inline-flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" /> Sevkiyata Hazır
               </span>
+            ) : isOutOfStockAllZero ? (
+              <span className="text-gray-500 font-semibold inline-flex items-center gap-1">
+                <Package className="w-3.5 h-3.5" /> Stok Yok
+              </span>
             ) : (
               <span className="text-amber-700 font-semibold inline-flex items-center gap-1">
                 <AlertTriangle className="w-3.5 h-3.5" /> Eksik Kolili Takım
@@ -212,13 +248,34 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       </div>
 
       {/* Koli Listesi -> Minimal ve net hiyerarşi */}
-      <div className="p-4 space-y-1 flex-1">
+      <div className="p-4 space-y-1.5 flex-1">
+        {hasBarcodeFilter && onToggleShowAllPackages && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs mb-1">
+            <span className="text-amber-900 font-semibold">
+              {isFilteredToMatched
+                ? `Barkodla eşleşen koli (${visiblePackages.length}/${product.packages.length})`
+                : `Tüm koliler gösteriliyor (${product.packages.length})`}
+            </span>
+            <button
+              type="button"
+              onClick={onToggleShowAllPackages}
+              className="font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer shrink-0"
+            >
+              {isFilteredToMatched ? 'Tüm Kolileri Gör' : 'Sadece Eşleşen Koli'}
+            </button>
+          </div>
+        )}
+
         <div className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1 px-1 flex items-center justify-between">
-          <span>KOLİ STOKLARI ({product.packages.length} Koli)</span>
+          <span>
+            {isFilteredToMatched
+              ? `EŞLEŞEN KOLİ (${visiblePackages.length}/${product.packages.length})`
+              : `KOLİ STOKLARI (${product.packages.length} Koli)`}
+          </span>
           <span className="text-[10px] text-gray-400 font-normal">👈 Sağa: +1 | Sola: -1 👉</span>
         </div>
 
-        {product.packages.map((pkg) => {
+        {visiblePackages.map((pkg) => {
           const isMissing = setStatus.missingPackagesToReachMax.some(
             (m) => m.koliIndex === pkg.koliIndex
           );

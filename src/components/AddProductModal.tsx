@@ -29,10 +29,12 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const [notes, setNotes] = useState('');
   const [packages, setPackages] = useState<PackageItem[]>([]);
   const [showConfirmDelete, setShowConfirmDelete] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setShowConfirmDelete(false);
+      setFormError(null);
       const loaded = loadCategoriesFromStorage();
       setCategories(loaded);
       if (loaded.length > 0 && !category) {
@@ -44,14 +46,13 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   useEffect(() => {
     if (editingProduct) {
       setName(editingProduct.name);
-      setSku(editingProduct.sku);
+      setSku(editingProduct.sku || '');
       setCategory(editingProduct.category);
       setNotes(editingProduct.notes || '');
-      setPackages(editingProduct.packages || []);
+      setPackages((editingProduct.packages || []).map((p) => ({ ...p })));
     } else {
-      const defaultSku = 'DLB-YENI-' + Math.floor(100 + Math.random() * 900);
       setName('');
-      setSku(defaultSku);
+      setSku('');
       setNotes('');
       const firstBarcode = initialBarcode || '';
       setPackages([
@@ -82,12 +83,14 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
 
   if (!isOpen) return null;
 
+  const isDefaultPackageName = (pkgName: string) => /^Koli \d+\/\d+$/.test(pkgName.trim());
+
   const handleAddPackage = () => {
-    const nextIdx = packages.length + 1;
+    const nextCount = packages.length + 1;
     const newPkg: PackageItem = {
-      koliId: `pkg-${nextIdx}-${Date.now()}`,
-      koliIndex: nextIdx,
-      name: `Koli ${nextIdx}/${nextIdx}`,
+      koliId: `pkg-${nextCount}-${Date.now()}`,
+      koliIndex: nextCount,
+      name: `Koli ${nextCount}/${nextCount}`,
       barcode: '',
       quantity: 0,
     };
@@ -95,7 +98,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     const updated = [...packages, newPkg].map((p, idx) => ({
       ...p,
       koliIndex: idx + 1,
-      name: `Koli ${idx + 1}/${packages.length + 1}`,
+      name: isDefaultPackageName(p.name) ? `Koli ${idx + 1}/${nextCount}` : p.name,
     }));
 
     setPackages(updated);
@@ -107,7 +110,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     const updated = filtered.map((p, idx) => ({
       ...p,
       koliIndex: idx + 1,
-      name: `Koli ${idx + 1}/${filtered.length}`,
+      name: isDefaultPackageName(p.name) ? `Koli ${idx + 1}/${filtered.length}` : p.name,
     }));
     setPackages(updated);
   };
@@ -151,21 +154,41 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      alert('Lütfen mobilya veya ürün adı girin.');
+      setFormError('Lütfen mobilya veya ürün adı girin.');
       return;
     }
     if (packages.length === 0) {
-      alert('En az 1 adet koli tanımlamalısınız.');
+      setFormError('En az 1 adet koli tanımlamalısınız.');
       return;
     }
 
+    const sanitizedPackages = packages.map((pkg, idx) => ({
+      ...pkg,
+      koliIndex: idx + 1,
+      name: pkg.name.trim() || `Koli ${idx + 1}/${packages.length}`,
+      barcode: (pkg.barcode || '').trim(),
+      quantity: Math.max(0, Number.isFinite(pkg.quantity) ? Math.floor(pkg.quantity) : 0),
+    }));
+
+    const seenBarcodes = new Set<string>();
+    for (const pkg of sanitizedPackages) {
+      if (!pkg.barcode) continue;
+      const lower = pkg.barcode.toLowerCase();
+      if (seenBarcodes.has(lower)) {
+        setFormError(`Aynı barkod ("${pkg.barcode}") birden fazla kolide kullanılmış. Her koliye farklı bir barkod girin veya boş bırakın.`);
+        return;
+      }
+      seenBarcodes.add(lower);
+    }
+
+    setFormError(null);
     onSave(
       {
         name: name.trim(),
-        sku: '',
+        sku: editingProduct ? sku.trim() : '',
         category,
         notes: notes.trim(),
-        packages,
+        packages: sanitizedPackages,
       },
       editingProduct?.id
     );
@@ -357,7 +380,11 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                         min="0"
                         value={pkg.quantity}
                         onChange={(e) =>
-                          handlePackageChange(idx, 'quantity', parseInt(e.target.value) || 0)
+                          handlePackageChange(
+                            idx,
+                            'quantity',
+                            Math.max(0, parseInt(e.target.value, 10) || 0)
+                          )
                         }
                         className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-xs font-bold text-center"
                       />
@@ -378,6 +405,12 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               ))}
             </div>
           </div>
+
+          {formError && (
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-700">
+              {formError}
+            </div>
+          )}
 
           {/* Silme Doğrulama Alanı (window.confirm iframe engelleri için inline butonlu onay) */}
           {showConfirmDelete ? (

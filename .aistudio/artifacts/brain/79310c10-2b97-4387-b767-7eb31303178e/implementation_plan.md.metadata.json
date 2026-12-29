@@ -1,6 +1,6 @@
 {
-  "summary":  "Üst menü ve arama alanının sadeleştirilmesi ile mobilde tam ekran, tek elle kullanılabilir canlı kamera barkod tarama arayüzü uygulama planı.",
-  "updatedAt":  "2026-12-29T16:55:53.622471258Z",
+  "summary":  "Eksik koli kuralının (en az bir koli mevcut ve koliler dengesiz) tüm kart ve uyarılara uygulanması ile koli barkoduyla aramada yalnızca eşleşen kolinin gösterilmesi planı.",
+  "updatedAt":  "2026-12-29T19:47:18.465301612Z",
   "requestFeedback":  true,
   "userFacing":  true
 }
