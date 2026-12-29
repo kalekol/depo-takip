@@ -1,24 +1,26 @@
-# Stok Trendlerini Kaldırma, Arama Odaklı Ana Ekran ve Ayrı Eksik Koliler Görünümü
+# Sadeleştirilmiş Üst Menü, Arama Alanı ve Mobil Tam Ekran Barkod Tarayıcı
 
-Bu plan, stok trend grafiğinin uygulamadan tamamen kaldırılmasını, ana ekranda tüm ürünlerin listelenmesi yerine yalnızca arama yapıldığında eşleşen ürünlerin gösterilmesini ve eksik kolilerin ayrı bir bölümde takip edilip ana ekranda sadece uyarı olarak bildirilmesini kapsar.
+Bu plan, ana ekrandaki üst menü ve arama alanını gereksiz kalabalıktan arındırarak yalnızca temel arama ve barkod tarama deneyimine odaklamayı, ayrıca mobil cihazlarda canlı kamera tarama ekranını tam ekran ve rahat takip edilebilir hale getirmeyi hedefler.
 
 ## Kullanıcı Onayı ve Kritik Kararlar
 
 > [!IMPORTANT]
-> İlk aşamada yanıtladığınız tercihler plana doğrudan işlenmiştir. Onayınız sonrası uygulama aşamasına geçilecektir.
+> İlk aşamada seçtiğiniz tercihler plana birebir yansıtılmıştır. Onayınızın ardından uygulama adımına geçilecektir.
 
-- **Arama Koşulu (Onaylandı):** Arama kutusu boşken kategori veya stok durumu filtresi seçilse bile ürün listesi gösterilmeyecektir. Ürünler yalnızca arama kutusuna metin girildiğinde (`mobilya adı`, `SKU`, `kategori`, `konum`, `koli tanımı` veya `koli barkodu`) listelenecek; seçili filtreler bu arama sonuçlarını daraltacaktır.
-- **"Tüm Ürünleri Göster" Butonu (Onaylandı):** Ana ekranda tüm ürünleri toplu gösteren bir buton yer almayacaktır. Sonuç bulunamadığında ise liste temizleme için **"Aramayı Temizle"** aksiyonu sunulacaktır.
-- **Eksik Koliler & Uyarı (Onaylandı):** Eksik koliler ana ekranın altından kaldırılıp ayrı bir sekmeye/görünüme taşınacaktır. Ana ekranda ise eksik koli varsa dikkat çekici, sade bir **"Eksik koli var"** uyarı çubuğu görünecek ve tek tıkla ayrı **Eksik Koliler** bölümüne geçiş sağlanacaktır.
-- **Stok Trendleri ve Kullanılmayan Paket Temizliği (Önerilen Varsayılan):** Trend grafiği, üst araç çubuğundaki "Stok Trendleri" aç/kapat butonu ve sadece bu grafik için kullanılan grafik kütüphanesi tamamen temizlenerek uygulama yükü hafifletilecektir.
+- **Mobil Kamera Yerleşimi (Onaylandı):** Mobil ekranlarda canlı kamera açıldığında pencere içi dar kutu yerine **tam ekran** kamera görüntüsü, üstte tek satır kompakt işlem modları ve altta okunan ürün sonucu gösterilecektir.
+- **Varsayılan Açılış Sekmesi (Onaylandı):** **Barkod Tara** butonuna basıldığında mobil cihazlarda doğrudan **Canlı Kamera**, masaüstünde ise **USB / Manuel Giriş** sekmesi açılacaktır.
+- **Üst Menü ve Arama Alanı (Onaylandı):** Ana ekrandaki arama alanında yalnızca **Arama Kutusu** (temizleme X butonuyla) ve **Barkod Tara** butonu kalacaktır. **Yeni Ürün Ekle**, **Excel Yükle**, **Etiket Yazdır**, **Kategoriler**, **İşlem Geçmişi**, **Dışa Aktar (CSV)** ve koşullu **Uygulamayı Yükle** aksiyonları üst menüdeki tek bir açılır **Menü** altında toplanacaktır.
+
+> [!NOTE]
+> Önceki çalışma anında yapılan ve geri alınan özellikler bu planın kapsamı dışındadır; yalnızca bu talepte belirttiğiniz üst menü, arama alanı ve mobil barkod kamera düzeni uygulanacaktır.
 
 ---
 
 ## 1. Genel Bakış ve Temel Konsept
 
-- **Ne Yapar:** Depo personelinin ana ekranı açtığında gereksiz uzun ürün listesi ve grafiklerle karşılaşmadan doğrudan üst özet rakamlara, eksik koli uyarısına ve hızlı arama/barkod tarama alanına odaklanmasını sağlar.
-- **Hedef Kullanıcı:** Bilgisayar, iOS ve Android tarayıcılarından hızlı stok sorgulama, barkod okutma ve eksik parça tamamlama yapan depo çalışanları ve yöneticileri.
-- **Temel Değer:** Daha sade ve hızlı açılan bir ana ekran, yalnızca aranan ürüne net odaklanma ve eksik kolilerin gözden kaçmasını önlerken listeyi kalabalıklaştırmayan ayrılmış bir takip ekranı.
+- **Ne Yapar:** Ana ekranı telefondan veya bilgisayardan açıldığında saniyeler içinde arama yapılıp barkod okutulabilen ultra sade bir arayüze dönüştürür. Mobil kamera tarayıcı ise telefonun tüm ekran yüksekliğini kullanarak loş depo koşullarında bile rahat odaklama, flaş kontrolü ve hızlı sonuç takibi sunar.
+- **Hedef Kullanıcı:** Dar depo koridorlarında tek elle telefon tutarak barkod okutan, hızlı stok giriş/çıkış yapan ve gerektiğinde bilgisayardan toplu yönetim gerçekleştiren depo ekibi.
+- **Temel Değer:** Daha az görsel karmaşa, tekrarlayan butonların tamamen ortadan kalkması ve mobilde gerçekten kullanılabilir tam ekran canlı kamera deneyimi.
 
 ---
 
@@ -26,108 +28,112 @@ Bu plan, stok trend grafiğinin uygulamadan tamamen kaldırılmasını, ana ekra
 
 ### Temel Kullanıcı Akışları
 
-1. **Ana Ekran (Arama Yapılmadığında):**
-   - Üstte mevcut 4'lü özet istatistik şeridi (Kayıtlı Takım & Koli, Sevk Edilebilir Tam Set, Toplam Fiziksel Koli, Eksik Kolili Takım) görünür.
-   - Eksik koli varsa hemen altında sade, dikkat çekici bir **Eksik Koli Uyarısı** çubuğu yer alır (ör. toplam eksik koli ve etkilenen takım sayısı ile **"Eksik Kolileri Gör"** butonu).
-   - **Eksik Kolili Takım** özet kartına tıklandığında da doğrudan ayrı **Eksik Koliler** görünümüne geçilir.
-   - Arama ve barkod tarama çubuğu merkezî odak noktasıdır. Altında "Stok Trendleri" butonu artık yer almaz.
-   - Ürün alanı temiz ve yönlendirici bir arama boş durumu gösterir (ürün adı, koli adı veya barkod ile arama yapma rehberi + hızlı **Barkod Tara** ve **Yeni Ürün Ekle** aksiyonları).
+1. **Sade Ana Ekran ve Üst Menü:**
+   - Üst çubukta sol tarafta uygulama başlığı, sağ tarafta tek bir **Menü** butonu (`44px` dokunmatik hedef) yer alır.
+   - **Menü** açıldığında tüm ikincil yönetim araçları temiz ve gruplu bir liste olarak görünür: *Yeni Ürün Ekle*, *Excel ile Yükle*, *Etiket Yazdır*, *Kategoriler*, *İşlem Geçmişi*, *Dışa Aktar (CSV)* ve uygunsa *Uygulamayı Yükle*. Menü dışına tıklandığında veya bir işlem seçildiğinde otomatik kapanır.
+   - Arama kartında yalnızca **Arama Kutusu** (yazı varken sağda `X` temizleme butonu) ve yanında **Barkod Tara** butonu bulunur.
+   - Kategori, stok durumu filtreleri ve görünüm değiştirici (**Detaylı / Sadece Ürün / Koli Listesi**) yalnızca arama yazıldığında açılır; ana ekran boşken sade ve ferah kalır.
+   - Eksik koliler için ayrı **Eksik Koliler** sekmesi ve ana ekrandaki **"Depoda eksik koli var"** uyarı çubuğu olduğu gibi korunur.
 
-2. **Arama Yapıldığında:**
-   - Kullanıcı arama kutusuna en az bir karakter yazdığı anda eşleşen ürünler listelenir.
-   - Kategori ve stok durumu filtreleri ile görünüm değiştirici (**Detaylı**, **Sadece Ürün**, **Koli Listesi**) aktif olarak sonuçlar üzerinde çalışır.
-   - Eşleşme bulunamazsa "Arama kriterlerine uygun ürün bulunamadı" durumu ve **"Aramayı Temizle"** butonu gösterilir.
+2. **Mobil Tam Ekran Canlı Kamera Akışı:**
+   - Telefonda **Barkod Tara** açıldığında tam ekran (`100dvh`) koyu tarayıcı ekranı doğrudan **Canlı Kamera** modunda açılır.
+   - Üst şerit (~52px) içinde sadece: *Kapat*, kısa başlık, *Ses*, tekil *Flaş* ve *Kamera Çevir* butonları bulunur (tekrarlanan ikinci flaş butonu kaldırılır).
+   - Hemen altında tek satır kompakt mod şeridi yer alır: **+1 Giriş**, **-1 Çıkış**, **Miktar**, **Sorgula**.
+   - Kamera görüntüsü siyah boşluk bırakmadan kalan geniş alanı kaplar (`object-cover`); ortasında belirgin hedef çerçevesi ve tarama çizgisi bulunur.
+   - Alt başparmak bölgesinde kompakt kontrol çubuğu (*Kamera / Manuel* geçişi, *Fotoğraf Çek*, *Galeri*, *Kamera Seçimi*) yer alır.
+   - Bir barkod okunduğunda veya bulunamadığında, kamerayı boğmadan alt kısımda kaydırılabilir/kapatılabilir sade bir **sonuç kartı** (ürün adı, koli bilgisi, önceki→yeni stok, `+1` / `-1` hızlı butonları veya yeni ürün / barkod bağlama seçeneği) belirir.
+   - Kamera izni reddedildiğinde sade izin rehberi ve doğrudan *Fotoğraf Çek & Okut* veya *Manuel Giriş* kısayolu gösterilir.
 
-3. **Ayrı Eksik Koliler Bölümü:**
-   - Ana ekran ve Eksik Koliler arasında tek tıkla geçiş yapılabilen sade bir bölüm başlığı/sekme çubuğu (veya uyarı banner'ı bağlantısı) bulunur.
-   - Yalnızca eksik olan koliler, ürün/kategori bilgisi, barkod, mevcut-hedef-eksik adetleri ve hızlı **`+1`** tamamlama butonu ile listelenir.
-   - Eksik kalmadığında "Harika! Eksik Koli Bulunmamaktadır" onay durumu gösterilir ve ana ekrandaki uyarı banner'ı otomatik olarak kalkar.
+3. **Masaüstü Barkod Terminali:**
+   - Geniş ekranlarda mevcut rahat modal pencere korunur ve varsayılan olarak **USB / Manuel Giriş** sekmesinde açılır. Kullanıcı dilerse tek tıkla **Canlı Kamera** sekmesine geçebilir.
 
 ### Görsel Kimlik ve Tema
 
-- **Estetik Yön:** Mevcut sade, işlevsel ve yüksek okunabilirlikli depo yönetim dili korunur (açık gri zemin, beyaz düz kartlar, ince kenarlıklar).
+- **Estetik Yön:** Sade, yüksek kontrastlı ve depo ortamında tek bakışta okunabilir endüstriyel araç dili (açık gri ana zemin, beyaz düz kartlar; kamera ekranında odak bozmayan koyu arayüz).
 - **Renk Paleti:**
-  - Baskın nötr zemin (`--background` açık gri/beyaz yüzeyler, 60-30-10 dengesi).
-  - Ana vurgu rengi: Kehribar (`amber-500`) yalnızca barkod tarama ve aktif arama odak noktalarında.
-  - Durum renkleri (yalnızca metin ve simge eşliğinde): Zümrüt (`emerald`) hazır/tam setler, Gül/Kırmızı (`rose`) eksik koli uyarısı ve aksiyonları.
-- **Tipografi ve Sayısal Hizalama:** Mevcut font hiyerarşisi korunur; tüm stok adetleri, eksik sayıları ve barkodlar dikey hizalama için `tabular-nums` / monospace disiplininde tutulur.
-- **Bileşen Düzeni:** Kart içinde kart yığılmasından ve kalın sol şerit kenarlıklardan kaçınılır. Uyarı çubuğu ince çepeçevre kenarlık (`border-rose-200`), yumuşak yüzey rengi ve net eylem butonuyla sunulur. Mobil dokunmatik hedefler en az `44px` yüksekliğinde korunur.
+  - Ana zemin ve yüzeyler: Nötr açık gri / beyaz (60-30-10 dengesi).
+  - Birincil vurgu: Kehribar (`amber-500`) — **Barkod Tara** ve kamera hedef çerçevesi.
+  - İşlevsel durum renkleri (her zaman metinle birlikte): Zümrüt (`emerald`) giriş/hazır, Gül (`rose`) çıkış/eksik uyarısı, Mor (`purple`) miktar güncelleme, Mavi (`blue`) sorgulama.
+- **Tipografi ve Ergonomi:** Mevcut font düzeni korunur; stok sayıları ve barkodlar `tabular-nums` / monospace ile hizalanır. Mobilde tüm dokunmatik hedefler en az `44×44px` olur; sabit üst çubuk yüksekliği ekranın %15'ini geçmez.
 
 ---
 
 ## 3. Temel Ürün Kararları ve Ödünleşimler
 
-- **Karar 1: Eksik Kolilerin Ayrı Bölümde Gösterimi**
-  - *Seçilen Yaklaşım:* Ana ekran içinde sayfa geçişli ayrı bir görünüm modu (`Arama & Stok` ↔ `Eksik Koliler`) ve ana ekranda koşullu uyarı banner'ı.
-  - *Neden:* Hem kullanıcının istediği ayrı görünümü sağlar hem de yeni sayfa yönlendirme (URL router) karmaşıklığı eklemeden anında ve çevrimdışı (PWA) uyumlu çalışır.
-  - *Değerlendirilen Alternatifler:* Yeni bir modal pencere (mobilde uzun liste taraması için daha dar kalacağı için elendi) veya ana ekranın en altında kalıcı liste (ana ekranı kalabalıklaştırdığı ve kullanıcı talebine uymadığı için elendi).
+- **Karar 1: Tekil "Menü" Altında İkincil Aksiyonlar**
+  - *Seçilen Yaklaşım:* Üst menüde dağınık 6–7 buton yerine tek bir **Menü** açılır paneli kullanmak ve arama kartında sadece **Arama + Barkod Tara** bırakmak.
+  - *Neden:* Kullanıcının açık tercihidir; mobilde yatay sıkışmayı bitirir ve ana ekranda bilişsel yükü ciddi ölçüde azaltır.
+  - *Değerlendirilen Alternatifler:* Tüm butonları üst menüde tutmak veya alt sabit sekme çubuğu eklemek (ana ekran yüksekliğini daralttığı için tercih edilmedi).
 
-- **Karar 2: Sıkı Arama-Öncelikli Listeleme**
-  - *Seçilen Yaklaşım:* Yalnızca arama metni (`trim()`) dolu olduğunda sonuç listesi render edilir; kategori ve stok durumu filtreleri aktif arama sonuçlarını daraltmak için çalışır.
-  - *Neden:* Kullanıcının ilk aşamadaki net tercihi budur; büyük envanterde ana ekranın sade ve hızlı kalmasını sağlar.
+- **Karar 2: Mobilde Gerçek Tam Ekran Canlı Kamera**
+  - *Seçilen Yaklaşım:* Kamera modunda mobilde modal kenar boşluklarını ve dev 2×2 mod kutularını kaldırıp `100dvh` tam ekran kamera düzeni + alt sonuç kartı kullanmak.
+  - *Neden:* Önceki tasarımda üst başlık ve 2×2 butonlar ekranın yarısına yakınını kapladığı için canlı görüntü 250px'lik dar bir kutuya sıkışıyordu.
 
-- **Karar 3: Stok Trendleri ve Grafik Kütüphanesinin Kaldırılması**
-  - *Seçilen Yaklaşım:* Trend bileşeni, ilişkili açma/kapatma durumu ve kullanılmayan grafik paketi tamamen kaldırılır; mevcut stok işlem tarihçesi (`StockHistoryModal`) ve tüm stok log kayıtları korunur.
-  - *Neden:* İşlem geçmişi verisi kaybolmazken arayüz ve uygulama boyutu sadeleşir (PWA önbellek boyutu da küçülür).
+- **Karar 3: Tekil Kamera Kontrolleri ve Cihaz Duyarlı Varsayılan**
+  - *Seçilen Yaklaşım:* Tek bir flaş butonu bırakmak; açılışta ekran genişliği / dokunmatik durumuna göre mobilde **Canlı Kamera**, masaüstünde **USB / Manuel** seçmek.
+  - *Neden:* Barkod tararken gereksiz sekme tıklamasını kaldırır ve kamera altındaki karmaşık buton yığınını ortadan kaldırır.
 
 ---
 
 ## 4. Teknik Mimari ve Veri Stratejisi
 
-### Sistem ve Görünüm Akışı
+### Arayüz ve Akış Diyagramı
 
 ```text
 ┌────────────────────────────────────────────────────────────────────┐
-│  Veri Katmanı (LocalStorage + Firebase Firestore Canlı Senkron)    │
-│  products[]  ·  logs[]  ·  storedCategories[]                      │
-└───────────────────────────────┬────────────────────────────────────┘
-                                │
-                                ▼
+│  Sade Üst Çubuk (Header)                                           │
+│  [ KOLİ & DEPO TAKİP ]                                [ Menü ▾ ]   │
+└───────────────────────────────────────────────────────────┬────────┘
+                                                            │ açılır menü
+                                   ┌────────────────────────┴────────┐
+                                   │ • Yeni Ürün Ekle                │
+                                   │ • Excel ile Yükle               │
+                                   │ • Etiket Yazdır                 │
+                                   │ • Kategoriler                   │
+                                   │ • İşlem Geçmişi                 │
+                                   │ • Dışa Aktar (CSV)              │
+                                   │ • Uygulamayı Yükle (koşullu)    │
+                                   └─────────────────────────────────┘
+
 ┌────────────────────────────────────────────────────────────────────┐
-│  Ana Uygulama Kabuğu ve Özet Hesaplamalar                          │
-│  stats (toplam/tam set/fiziksel koli/eksik)                        │
-│  missingList (tüm ürünlerdeki eksik koliler)                       │
-│  activeSection: 'SEARCH' | 'MISSING'                               │
-└───────────┬────────────────────────────────────────┬───────────────┘
-            │                                        │
-            ▼ activeSection === 'SEARCH'             ▼ activeSection === 'MISSING'
-┌──────────────────────────────────┐     ┌──────────────────────────────────┐
-│  Ana Ekran (Arama Odaklı)        │     │  Ayrı Eksik Koliler Görünümü     │
-│  ┌────────────────────────────┐  │     │  • Geri dön / Arama sekmesi      │
-│  │ 4'lü KPI Özet Kartları     │  │     │  • Tüm eksik koliler listesi     │
-│  │ (Eksik kartı tıklanabilir) │  │     │  • Mevcut / Eksik / Hedef adet   │
-│  └────────────────────────────┘  │     │  • Hızlı "+1 Tamamla" butonu     │
-│  ┌────────────────────────────┐  │     │  • Eksik yoksa onay boş durumu   │
-│  │ Eksik Koli Uyarı Çubuğu    │──┼────►└──────────────────────────────────┘
-│  │ (Yalnızca missingList > 0) │  │
-│  └────────────────────────────┘  │
-│  ┌────────────────────────────┐  │
-│  │ Arama Çubuğu + Filtreler   │  │
-│  │ (Trend butonu kaldırıldı)  │  │
-│  └────────────────────────────┘  │
-│  ┌────────────────────────────┐  │
-│  │ Sonuç Alanı:               │  │
-│  │ • Arama boş → Rehber ekran │  │
-│  │ • Arama dolu → Eşleşenler  │  │
-│  │   (Detaylı/Ürün/Koli)      │  │
-│  └────────────────────────────┘  │
-└──────────────────────────────────┘
+│  Ana Ekran (Arama Odaklı)                                          │
+│  • 4'lü Özet Kartlar (mevcut)                                      │
+│  • Eksik Koli Uyarısı + [ Arama & Stok | Eksik Koliler ]           │
+│  • Arama Alanı: [ 🔍 Ara... (X) ]  [ Barkod Tara ]                 │
+│  • (Yalnızca arama yazılınca) Filtreler + Görünüm Seçici           │
+│  • Boş durum: sade rehber · Arama dolu: eşleşen ürünler            │
+└────────────────────────────────────┬───────────────────────────────┘
+                                     │ Barkod Tara tıklandığında
+                                     ▼
+          ┌──────────────────────────────────────────────────┐
+          │  Cihaz Algılama (mobil < 768px / masaüstü)       │
+          └─────────────┬────────────────────────┬───────────┘
+                        │ Mobil                  │ Masaüstü
+                        ▼                        ▼
+┌────────────────────────────────────┐  ┌────────────────────────────┐
+│  Tam Ekran Kamera (100dvh)         │  │  Rahat Modal Pencere       │
+│  ┌──────────────────────────────┐  │  │  • Varsayılan: USB/Manuel  │
+│  │ Üst: X · Başlık · Ses·Flaş·⇄ │  │  │  • Sekme: Canlı Kamera     │
+│  ├──────────────────────────────┤  │  │  • Sonuç Kartı & Geçmiş    │
+│  │ Mod: +1 | -1 | Ayar | Bilgi  │  │  └────────────────────────────┘
+│  ├──────────────────────────────┤  │
+│  │                              │  │
+│  │   Geniş Canlı Video Alanı    │  │
+│  │   [    Hedef Çerçevesi    ]  │  │
+│  │                              │  │
+│  ├──────────────────────────────┤  │
+│  │ Alt: Sonuç Kartı (varsa)     │  │
+│  │ Kamera|Manuel · Çek · Galeri │  │
+│  └──────────────────────────────┘  │
+└────────────────────────────────────┘
 ```
 
 ### Veri Modeli ve Durum Yönetimi
 
-- **Mevcut Veri Modelleri:** Değişmez (`Product`, `PackageItem`, `StockLogItem`). Firebase ve LocalStorage senkronizasyonu aynen korunur.
-- **Kaldırılan Durum ve Bileşen:** Trend görünürlük durumu, trend grafiği bileşeni, ilişkili ikon import'u ve kullanılmayan grafik paketi kaldırılır.
-- **Yeni / Güncellenen Etkileşim Durumları:**
-  - `activeSection: 'SEARCH' | 'MISSING'` — Ana ekran ile ayrı **Eksik Koliler** görünümü arasında geçiş sağlar.
-  - `hasActiveSearch: boolean` (`searchTerm.trim().length > 0`) — Arama sonuçlarının gösterilip gösterilmeyeceğini belirler.
-  - `missingList` (`useMemo`) — Tüm ürünlerdeki eksik kolileri tek seferde hesaplar; hem ana ekrandaki uyarı çubuğunu hem de ayrı Eksik Koliler görünümünü besler.
-
-### Etkileşimli Kontroller ve Akış Eşlemesi
-
-- **Uyarı Banner'ı & "Eksik Kolileri Gör" Butonu:** Yalnızca `missingList.length > 0` iken görünür; tıklandığında `activeSection` değerini `'MISSING'` yapar ve kullanıcıyı doğrudan eksik listesine götürür.
-- **4. KPI Kartı ("Eksik Kolili Takım"):** Tıklandığında `activeSection` değerini `'MISSING'` yaparak aynı ayrı görünüme geçiş sağlar.
-- **Görünüm Sekmeleri (`Arama & Stok` / `Eksik Koliler`):** İki bölüm arasında kesintisiz geçiş sunar; eksik koli sayısı sekme üzerinde sade metin sayacı olarak gösterilir.
-- **Eksik Koli `+1` Butonu:** Mevcut `handleQuickCardAdjust` işleyicisini kullanır; stok güncellenince ilgili eksik koli adedi ve ana ekrandaki uyarı sayısı otomatik olarak yeniden hesaplanır.
-- **Arama Kutusu & "Aramayı Temizle":** Yazım anında filtreleme yapar; sonuç yoksa yalnızca arama metnini (veya filtreleri) temizleyen **Aramayı Temizle** butonu çıkar.
-- **Korunan Tüm Mevcut Özellikler:** Kamera/USB barkod tarayıcı (flaş desteği ve kamera seçimi dahil), mobil kaydırmalı +1/-1 hareketleri, boş varsayılan koli barkodları, Excel içe/dışa aktarma, kategori yöneticisi, etiket yazdırma, işlem tarihçesi ve PWA desteği eksiksiz korunur.
+- **Mevcut Veri ve Kalıcılık:** `Product`, `PackageItem`, `StockLogItem`, LocalStorage ve Firebase Firestore canlı senkronizasyonu **hiç değiştirilmez**.
+- **Yeni / Güncellenen Arayüz Durumları:**
+  - *Menü Açılır Panel Durumu:* Üst menüdeki `isMenuOpen` kontrolü (dışarı tıklama ve `Escape` tuşuyla kapanma).
+  - *Tarayıcı Cihaz Algılama:* `QuickScanModal` her açıldığında ekran boyutuna göre başlangıç `inputSource` değerini belirler (`CAMERA` veya `USB_KEYBOARD`).
+  - *Alt Sonuç Kartı Görünürlüğü:* Tam ekran mobilde son okunan barkod kartını kapatıp kameraya tam odaklanabilmek için hafif bir kapatma/açma davranışı.
+  - *Arama Alanı Temizleme:* `searchTerm` dolu olduğunda arama kutusu içinde beliren `X` ikonu ile tek tıkla sıfırlama; filtre satırı yalnızca `hasActiveSearch` durumunda render edilir.
+- **Mevcut Kamera Motoru Korunur:** `startCameraStream`, `scanBarcodeFromImageFile`, `getCameraDevices`, flaş ve kamera değiştirme işlevlerinin tamamı mevcut haliyle korunur; yalnızca görsel yerleşim ve mobil ergonomi yenilenir.

@@ -34,10 +34,9 @@ import {
   Layers,
   CheckCircle2,
   Package,
-  Eye,
-  FileSpreadsheet,
   ArrowRight,
   ArrowLeft,
+  X,
 } from 'lucide-react';
 
 export default function App() {
@@ -493,7 +492,6 @@ export default function App() {
     <div className="min-h-screen bg-gray-100/80 text-gray-900 flex flex-col w-full max-w-full overflow-x-hidden">
       {/* Primary Navbar */}
       <Navbar
-        onOpenQuickScan={() => setIsQuickScanOpen(true)}
         onOpenCategoryManager={() => setIsCategoryModalOpen(true)}
         onOpenAddProduct={() => {
           setEditingProduct(null);
@@ -501,13 +499,16 @@ export default function App() {
         }}
         onOpenHistory={() => setIsHistoryOpen(true)}
         onExportCSV={handleExportCSV}
+        onOpenPrintLabels={() => {
+          setSelectedProduct(products[0] || null);
+          setSelectedPackage(null);
+          setIsPrintModalOpen(true);
+        }}
         onOpenExcelImport={() => setIsExcelImportOpen(true)}
-        totalProducts={stats.totalProducts}
-        totalCompleteSets={stats.totalCompleteSets}
       />
 
       {/* Main Single-View Content Dashboard */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-5 sm:space-y-8 overflow-x-hidden min-w-0">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-6 overflow-x-hidden min-w-0">
         {/* Warehouse KPI Overview Cards */}
         <section aria-label="Depo Özeti ve İstatistikler">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -654,157 +655,147 @@ export default function App() {
               </section>
             )}
 
-            {/* Filter, Search & View Mode Toolbar */}
-            <section aria-label="Ürün Arama, Filtreleme ve Görünüm">
-          <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm flex flex-col space-y-3">
-            {/* Top row: Search input + Action buttons */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+            {/* Minimal Search & Barkod Tara Bar */}
+            <section aria-label="Ürün Arama ve Barkod Tarama">
+          <div className="bg-white rounded-2xl p-3 sm:p-4 border border-gray-200 shadow-sm flex flex-col space-y-3">
+            {/* Only Search Input + Barkod Tara */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
               <div className="relative flex-1 w-full">
-                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                 <input
                   type="text"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Mobilya adı, koli tanımı veya koli barkodu ara..."
-                  className="w-full pl-10 pr-4 py-2 rounded-xl border border-gray-300 bg-gray-50/50 text-xs sm:text-sm focus:border-amber-500 focus:bg-white focus:outline-none transition"
+                  placeholder="Mobilya adı, koli tanımı veya barkod ara..."
+                  className="w-full min-h-[44px] pl-10 pr-10 py-2 rounded-xl border border-gray-300 bg-gray-50/60 text-sm focus:border-amber-500 focus:bg-white focus:outline-none transition"
                 />
-              </div>
-
-              <div className="flex items-center space-x-2 w-full sm:w-auto justify-end">
-                <button
-                  onClick={() => setIsQuickScanOpen(true)}
-                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-gray-950 font-extrabold text-xs rounded-xl shadow-sm transition flex items-center justify-center space-x-1.5"
-                >
-                  <Barcode className="w-4 h-4 stroke-[2.5]" />
-                  <span>Barkod Tara</span>
-                </button>
-
-                <button
-                  onClick={() => setIsExcelImportOpen(true)}
-                  className="px-3 py-2 bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold text-xs rounded-xl shadow-sm transition flex items-center space-x-1.5"
-                  title="Excel / CSV ile Yükle"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Excel Yükle</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setSelectedProduct(products[0] || null);
-                    setSelectedPackage(null);
-                    setIsPrintModalOpen(true);
-                  }}
-                  className="px-3 py-2 bg-gray-900 hover:bg-gray-800 text-white font-semibold text-xs rounded-xl transition flex items-center space-x-1.5"
-                  title="Etiket Yazdır"
-                >
-                  <Tag className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Etiketler</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Bottom row: Filters + Compact View Mode Switcher */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center space-x-1 text-xs font-semibold text-gray-500">
-                  <Filter className="w-3.5 h-3.5" />
-                  <span>Kategori:</span>
-                </div>
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-semibold focus:border-amber-500 focus:outline-none"
-                >
-                  <option value="ALL">Tüm Kategoriler</option>
-                  {categories
-                    .filter((c) => c !== 'ALL')
-                    .map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                </select>
-
-                <select
-                  value={stockStatusFilter}
-                  onChange={(e) =>
-                    setStockStatusFilter(e.target.value as 'ALL' | 'READY' | 'INCOMPLETE')
-                  }
-                  className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-semibold focus:border-amber-500 focus:outline-none"
-                >
-                  <option value="ALL">Tüm Stok Durumları</option>
-                  <option value="READY">✅ Hazır Sevk Edilebilir</option>
-                  <option value="INCOMPLETE">🚨 Eksik Kolili Takımlar</option>
-                </select>
-
-                {(searchTerm || categoryFilter !== 'ALL' || stockStatusFilter !== 'ALL') && (
+                {searchTerm && (
                   <button
-                    onClick={() => {
-                      setSearchTerm('');
-                      setCategoryFilter('ALL');
-                      setStockStatusFilter('ALL');
-                    }}
-                    className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:text-amber-900 bg-amber-50 rounded-lg border border-amber-200 transition"
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-100 transition"
+                    aria-label="Aramayı temizle"
                   >
-                    Sıfırla
+                    <X className="w-4 h-4" />
                   </button>
                 )}
               </div>
 
-              {/* Segmented View Switcher */}
-              <div className="flex items-center bg-gray-100 p-1 rounded-xl border border-gray-200">
-                <button
-                  onClick={() => setViewMode('BOTH')}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
-                    viewMode === 'BOTH'
-                      ? 'bg-white text-gray-900 shadow-sm font-black'
-                      : 'text-gray-500 hover:text-gray-800'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Detaylı</span>
-                </button>
-
-                <button
-                  onClick={() => setViewMode('PRODUCT_ONLY')}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
-                    viewMode === 'PRODUCT_ONLY'
-                      ? 'bg-white text-gray-900 shadow-sm font-black'
-                      : 'text-gray-500 hover:text-gray-800'
-                  }`}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Sadece Ürün</span>
-                </button>
-
-                <button
-                  onClick={() => setViewMode('PACKAGES_ONLY')}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
-                    viewMode === 'PACKAGES_ONLY'
-                      ? 'bg-white text-gray-900 shadow-sm font-black'
-                      : 'text-gray-500 hover:text-gray-800'
-                  }`}
-                >
-                  <Package className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Koli Listesi</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsQuickScanOpen(true)}
+                className="min-h-[44px] px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-gray-950 font-extrabold text-sm rounded-xl shadow-sm transition flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Barcode className="w-5 h-5 stroke-[2.5]" />
+                <span>Barkod Tara</span>
+              </button>
             </div>
+
+            {/* Filters & View Switcher appear only when actively searching */}
+            {hasActiveSearch && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-gray-100">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center space-x-1 text-xs font-semibold text-gray-500">
+                    <Filter className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Filtre:</span>
+                  </div>
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="min-h-[38px] rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-semibold focus:border-amber-500 focus:outline-none"
+                  >
+                    <option value="ALL">Tüm Kategoriler</option>
+                    {categories
+                      .filter((c) => c !== 'ALL')
+                      .map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                  </select>
+
+                  <select
+                    value={stockStatusFilter}
+                    onChange={(e) =>
+                      setStockStatusFilter(e.target.value as 'ALL' | 'READY' | 'INCOMPLETE')
+                    }
+                    className="min-h-[38px] rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-semibold focus:border-amber-500 focus:outline-none"
+                  >
+                    <option value="ALL">Tüm Durumlar</option>
+                    <option value="READY">Hazır Tam Set</option>
+                    <option value="INCOMPLETE">Eksik Kolili</option>
+                  </select>
+
+                  {(categoryFilter !== 'ALL' || stockStatusFilter !== 'ALL') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoryFilter('ALL');
+                        setStockStatusFilter('ALL');
+                      }}
+                      className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:text-amber-900 bg-amber-50 rounded-lg border border-amber-200 transition"
+                    >
+                      Sıfırla
+                    </button>
+                  )}
+                </div>
+
+                {/* Segmented View Switcher */}
+                <div className="flex items-center bg-gray-100 p-1 rounded-xl border border-gray-200">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('BOTH')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
+                      viewMode === 'BOTH'
+                        ? 'bg-white text-gray-900 shadow-sm'
+                        : 'text-gray-500 hover:text-gray-800'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Detaylı</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('PRODUCT_ONLY')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
+                      viewMode === 'PRODUCT_ONLY'
+                        ? 'bg-white text-gray-900 shadow-sm'
+                        : 'text-gray-500 hover:text-gray-800'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Sadece Ürün</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('PACKAGES_ONLY')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
+                      viewMode === 'PACKAGES_ONLY'
+                        ? 'bg-white text-gray-900 shadow-sm'
+                        : 'text-gray-500 hover:text-gray-800'
+                    }`}
+                  >
+                    <Package className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Koli Listesi</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
         {/* Product Search Results */}
         <section aria-label="Arama Sonuçları ve Ürün Listesi">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
-            <h2 className="text-sm font-extrabold text-gray-800 tracking-wide flex items-center gap-2">
-              <span>
-                {!hasActiveSearch
-                  ? 'ARAMA SONUÇLARI'
-                  : viewMode === 'PACKAGES_ONLY'
-                  ? 'EŞLEŞEN KOLİ STOKLARI'
-                  : 'EŞLEŞEN MOBİLYA TAKIMLARI'}
-              </span>
-              {hasActiveSearch && (
+          {hasActiveSearch && (
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <h2 className="text-sm font-extrabold text-gray-800 tracking-wide flex items-center gap-2">
+                <span>
+                  {viewMode === 'PACKAGES_ONLY'
+                    ? 'EŞLEŞEN KOLİ STOKLARI'
+                    : 'EŞLEŞEN MOBİLYA TAKIMLARI'}
+                </span>
                 <span className="text-gray-500 text-xs font-semibold tabular-nums">
                   ·{' '}
                   {viewMode === 'PACKAGES_ONLY'
@@ -812,60 +803,21 @@ export default function App() {
                     : filteredProducts.length}{' '}
                   sonuç
                 </span>
-              )}
-            </h2>
-
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  setEditingProduct(null);
-                  setIsAddModalOpen(true);
-                }}
-                className="min-h-[40px] inline-flex items-center space-x-1.5 px-3.5 py-2 bg-gray-900 hover:bg-gray-800 text-white font-bold text-xs rounded-xl shadow-sm transition whitespace-nowrap shrink-0"
-              >
-                <PlusCircle className="w-3.5 h-3.5 text-amber-400" />
-                <span>Yeni Ürün Ekle</span>
-              </button>
+              </h2>
             </div>
-          </div>
+          )}
 
           {!hasActiveSearch ? (
-            <div className="bg-white rounded-2xl border border-gray-200 px-6 py-14 sm:py-16 text-center shadow-sm">
-              <div className="w-14 h-14 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-center mx-auto mb-4 text-amber-600">
-                <Search className="w-7 h-7" />
+            <div className="bg-white rounded-2xl border border-gray-200 px-6 py-12 sm:py-16 text-center shadow-sm">
+              <div className="w-12 h-12 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-center mx-auto mb-3.5 text-amber-600">
+                <Search className="w-6 h-6" />
               </div>
               <h3 className="text-base font-bold text-gray-900">
                 Ürün görmek için arama yapın
               </h3>
               <p className="text-xs sm:text-sm text-gray-500 mt-1.5 max-w-md mx-auto leading-relaxed">
-                Yukarıdaki arama kutusuna mobilya adı, SKU kodu, koli tanımı veya koli barkodu yazdığınızda yalnızca eşleşen ürünler listelenir.
+                Mobilya adı, koli tanımı veya barkod yazarak stok arayabilir ya da Barkod Tara ile doğrudan okutabilirsiniz.
               </p>
-              {(categoryFilter !== 'ALL' || stockStatusFilter !== 'ALL') && (
-                <p className="text-xs text-amber-800 mt-3">
-                  Seçtiğiniz kategori veya stok filtresi arama yazdığınızda uygulanacaktır.
-                </p>
-              )}
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setIsQuickScanOpen(true)}
-                  className="min-h-[44px] px-4 py-2 bg-amber-500 hover:bg-amber-400 text-gray-950 text-xs font-extrabold rounded-xl transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <Barcode className="w-4 h-4 stroke-[2.5]" />
-                  <span>Barkod Tara</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingProduct(null);
-                    setIsAddModalOpen(true);
-                  }}
-                  className="min-h-[44px] px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-200 transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <PlusCircle className="w-4 h-4" />
-                  <span>Yeni Ürün Ekle</span>
-                </button>
-              </div>
             </div>
           ) : filteredProducts.length === 0 ? (
             <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center shadow-sm">

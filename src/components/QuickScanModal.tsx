@@ -65,6 +65,14 @@ interface LastScanResult {
   timestamp: string;
 }
 
+function getDefaultInputSource(): 'CAMERA' | 'USB_KEYBOARD' {
+  if (typeof window === 'undefined') return 'USB_KEYBOARD';
+  const isMobile =
+    window.innerWidth < 768 ||
+    (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+  return isMobile ? 'CAMERA' : 'USB_KEYBOARD';
+}
+
 export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   isOpen,
   onClose,
@@ -72,10 +80,9 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   onScanAction,
   onOpenAddProductWithBarcode,
   onOpenEditProduct,
-  onOpenStockAdjust,
 }) => {
-  const [scanMode, setScanMode] = useState<ScanActionType>('IN'); // 'IN' = Stok Girişi (+1), 'OUT' = Stok Çıkışı (-1), 'SET' = Miktar Düzenle, 'INFO' = Sorgula
-  const [inputSource, setInputSource] = useState<'CAMERA' | 'USB_KEYBOARD'>('USB_KEYBOARD');
+  const [scanMode, setScanMode] = useState<ScanActionType>('IN');
+  const [inputSource, setInputSource] = useState<'CAMERA' | 'USB_KEYBOARD'>(getDefaultInputSource);
   const [manualBarcode, setManualBarcode] = useState<string>('');
   const [targetSetQty, setTargetSetQty] = useState<string>('');
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
@@ -84,14 +91,14 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [availableCameras, setAvailableCameras] = useState<{ id: string; label: string }[]>([]);
   const [selectedCameraId, setSelectedCameraId] = useState<string>('');
-  const [hasFlash, setHasFlash] = useState<boolean>(false);
   const [isFlashOn, setIsFlashOn] = useState<boolean>(false);
 
-  // Scan History in this session
+  // Scan results & overlays
   const [sessionScans, setSessionScans] = useState<LastScanResult[]>([]);
   const [lastScan, setLastScan] = useState<LastScanResult | null>(null);
   const [unmatchedBarcode, setUnmatchedBarcode] = useState<string | null>(null);
   const [notFoundAlert, setNotFoundAlert] = useState<string | null>(null);
+  const [showResultOverlay, setShowResultOverlay] = useState<boolean>(false);
 
   // Inline Barcode Assignment Drawer state
   const [showAssignDrawer, setShowAssignDrawer] = useState<boolean>(false);
@@ -104,6 +111,16 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamControlRef = useRef<CameraStreamControl | null>(null);
+
+  // Pick device-appropriate default source every time modal opens
+  useEffect(() => {
+    if (isOpen) {
+      setInputSource(getDefaultInputSource());
+      setCameraError(null);
+      setIsPermissionDenied(false);
+      setShowResultOverlay(false);
+    }
+  }, [isOpen]);
 
   // Auto focus USB/Keyboard input when USB mode is active
   useEffect(() => {
@@ -118,14 +135,14 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   // Handle camera lifecycle when tab or modal state changes
   useEffect(() => {
     let isMounted = true;
-    let timer: NodeJS.Timeout;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     if (isOpen && inputSource === 'CAMERA') {
       timer = setTimeout(() => {
         if (isMounted) {
           startCamera(selectedCameraId || undefined);
         }
-      }, 100);
+      }, 120);
     } else {
       stopCamera();
     }
@@ -156,32 +173,31 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     stopCamera();
 
     if (!videoRef.current) {
-      // Retry once after short delay if video DOM node is mounting
-      await new Promise((r) => setTimeout(r, 100));
+      await new Promise((r) => setTimeout(r, 120));
       if (!videoRef.current) {
         console.warn('Video element ref not mounted yet.');
         return;
       }
     }
 
-    // Check permission status proactively if permissions API is available
     if (typeof navigator !== 'undefined' && navigator.permissions && navigator.permissions.query) {
       try {
-        const permissionStatus = await navigator.permissions.query({ name: 'camera' as PermissionName });
+        const permissionStatus = await navigator.permissions.query({
+          name: 'camera' as PermissionName,
+        });
         if (permissionStatus.state === 'denied') {
           setIsPermissionDenied(true);
           setCameraError(
-            'Kamera erişim izni engellenmiş. Tarayıcınız kamerasız canlı yayını engelliyor. Aşağıdaki adımları takip ederek izni kolayca açabilirsiniz.'
+            'Kamera erişim izni engellenmiş. İzin ayarını açarak canlı taramayı başlatabilir veya fotoğraf çekebilirsiniz.'
           );
           setIsCameraActive(false);
           return;
         }
-      } catch (e) {
-        // Permission query not supported for camera in some browsers
+      } catch {
+        // Permission query not supported in some browsers
       }
     }
 
-    // Get available camera devices
     try {
       const devices = await getCameraDevices();
       if (devices && devices.length > 0) {
@@ -193,15 +209,18 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
 
     const activeSel = targetCameraId || selectedCameraId || 'environment';
     const cameraFacingMode = activeSel === 'user' ? 'user' : 'environment';
-    const deviceId = (activeSel !== 'environment' && activeSel !== 'user') ? activeSel : undefined;
+    const deviceId = activeSel !== 'environment' && activeSel !== 'user' ? activeSel : undefined;
 
     try {
       const control = await startCameraStream(
         videoRef.current,
         (scannedCode) => {
-          // Provide tactile vibration on mobile
           if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-            try { navigator.vibrate(80); } catch (e) { /* ignore */ }
+            try {
+              navigator.vibrate(80);
+            } catch {
+              // ignore
+            }
           }
           handleBarcodeScanned(scannedCode, 'BARCODE_CAMERA');
         },
@@ -211,7 +230,6 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
 
       streamControlRef.current = control;
       setIsCameraActive(true);
-      setHasFlash(control.hasFlash);
     } catch (err: unknown) {
       console.error('Camera stream start error:', err);
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -222,12 +240,12 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
       ) {
         setIsPermissionDenied(true);
         setCameraError(
-          'Kamera erişim izni vermelisiniz. Tarayıcınız canlı kamera akışını engelledi. Aşağıdaki rehberi izleyerek izni açabilir veya Fotoğraf Çek & Okut seçeneğini kullanabilirsiniz.'
+          'Canlı kamera için tarayıcı izni gerekiyor. Aşağıdaki adımları takip edin veya Fotoğraf Çek seçeneğini kullanın.'
         );
       } else {
         setIsPermissionDenied(false);
         setCameraError(
-          'Kamera başlatılamadı. Lütfen cihaz kamerasının başka bir uygulama tarafından kullanılmadığından emin olun veya "📸 Fotoğraf Çek & Okut" seçeneğini kullanın.'
+          'Kamera başlatılamadı. Başka bir uygulamanın kamerayı kullanmadığından emin olun veya Fotoğraf Çek seçeneğini kullanın.'
         );
       }
       setIsCameraActive(false);
@@ -243,7 +261,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   };
 
   const handleSwitchCamera = async () => {
-    const nextMode = (selectedCameraId === 'environment' || !selectedCameraId) ? 'user' : 'environment';
+    const nextMode = selectedCameraId === 'environment' || !selectedCameraId ? 'user' : 'environment';
     setSelectedCameraId(nextMode);
     await startCamera(nextMode);
   };
@@ -256,7 +274,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
       setIsFlashOn(nextState);
     } else {
       setCameraError(
-        'Flaş (LED Işık) seçili kamerada desteklenmiyor. Lütfen telefonunuzun "Ana Arka Kamera"sını seçtiğinizden emin olun.'
+        'Flaş seçili kamerada desteklenmiyor. Lütfen ana arka kamerayı seçtiğinizden emin olun.'
       );
     }
   };
@@ -273,12 +291,12 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     } catch (err) {
       console.error('Fotoğraftan barkod okuma hatası:', err);
       setCameraError(
-        'Seçilen fotoğraftaki barkod okunamadı. Lütfen barkodun net, tam ve iyi aydınlatılmış olduğundan emin olun.'
+        'Fotoğraftaki barkod okunamadı. Barkodun net ve iyi aydınlatılmış olduğundan emin olun.'
       );
     }
+    e.target.value = '';
   };
 
-  // Find product and koli matching barcode
   const handleBarcodeScanned = (
     scannedBarcode: string,
     source: 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL'
@@ -290,13 +308,12 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
 
     let foundProduct: Product | undefined;
     let foundPkg: PackageItem | undefined;
-
     const query = scannedBarcode.toLowerCase().trim();
 
     for (const prod of products) {
       for (const pkg of prod.packages) {
         if (
-          pkg.barcode.toLowerCase() === query ||
+          (pkg.barcode || '').toLowerCase() === query ||
           pkg.koliId.toLowerCase() === query ||
           (prod.sku && prod.sku.toLowerCase() === query)
         ) {
@@ -310,17 +327,15 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
 
     if (!foundProduct || !foundPkg) {
       if (soundEnabled) soundEffects.playErrorBuzz();
-      setNotFoundAlert(`"${scannedBarcode}" barkoduna sahip koli veya ürün bulunamadı.`);
+      setNotFoundAlert(`"${scannedBarcode}" barkoduna sahip koli bulunamadı.`);
       setUnmatchedBarcode(scannedBarcode);
+      setShowResultOverlay(true);
       setManualBarcode('');
       return;
     }
 
-    // Play sound based on mode
     if (soundEnabled) {
-      if (scanMode === 'IN') {
-        soundEffects.playSuccessBeep();
-      } else if (scanMode === 'OUT') {
+      if (scanMode === 'OUT') {
         soundEffects.playOutBeep();
       } else {
         soundEffects.playSuccessBeep();
@@ -331,7 +346,6 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     const targetVal = scanMode === 'SET' && targetSetQty ? parseInt(targetSetQty, 10) : undefined;
     const { updatedProduct } = onScanAction(foundProduct, foundPkg, scanMode, source, targetVal);
 
-    // Calculate new complete set count
     const setStatus = calculateCompleteSet(updatedProduct);
     const updatedPkg = updatedProduct.packages.find((p) => p.koliId === foundPkg.koliId) || foundPkg;
 
@@ -351,11 +365,11 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     };
 
     setLastScan(result);
+    setShowResultOverlay(true);
     setInlineQtyInput(updatedPkg.quantity.toString());
-    setSessionScans((prev) => [result, ...prev.slice(0, 19)]); // Keep last 20 scans
+    setSessionScans((prev) => [result, ...prev.slice(0, 19)]);
     setManualBarcode('');
 
-    // Re-focus input if USB mode
     if (inputSource === 'USB_KEYBOARD') {
       inputRef.current?.focus();
     }
@@ -367,11 +381,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     handleBarcodeScanned(manualBarcode.trim(), 'BARCODE_USB');
   };
 
-  // Perform direct action on last scanned card (+1, -1, or set custom qty)
-  const handleQuickCardAction = (
-    action: 'IN' | 'OUT' | 'SET',
-    customVal?: number
-  ) => {
+  const handleQuickCardAction = (action: 'IN' | 'OUT' | 'SET', customVal?: number) => {
     if (!lastScan) return;
     const { product, pkg } = lastScan;
     const targetValue = action === 'SET' ? customVal : undefined;
@@ -396,11 +406,14 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     };
 
     setLastScan(newResult);
+    setShowResultOverlay(true);
     setInlineQtyInput(updatedPkg.quantity.toString());
-    setSessionScans((prev) => [newResult, ...prev.filter((s) => s.pkg.koliId !== pkg.koliId).slice(0, 19)]);
+    setSessionScans((prev) => [
+      newResult,
+      ...prev.filter((s) => s.pkg.koliId !== pkg.koliId).slice(0, 19),
+    ]);
   };
 
-  // Assign unmatched barcode to an existing package
   const handleAssignBarcodeToPackage = () => {
     if (!unmatchedBarcode || !selectedAssignProdId || !selectedAssignKoliId) return;
 
@@ -410,7 +423,6 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     const targetPkg = targetProd.packages.find((p) => p.koliId === selectedAssignKoliId);
     if (!targetPkg) return;
 
-    // Assign barcode to target package
     const updatedPackages = targetProd.packages.map((pkg) =>
       pkg.koliId === selectedAssignKoliId ? { ...pkg, barcode: unmatchedBarcode } : pkg
     );
@@ -421,8 +433,12 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
       updatedAt: new Date().toISOString(),
     };
 
-    // Perform scan action or update
-    const { updatedProduct: finalProd } = onScanAction(updatedProduct, { ...targetPkg, barcode: unmatchedBarcode }, 'INFO', 'MANUAL');
+    const { updatedProduct: finalProd } = onScanAction(
+      updatedProduct,
+      { ...targetPkg, barcode: unmatchedBarcode },
+      'INFO',
+      'MANUAL'
+    );
     const setStatus = calculateCompleteSet(finalProd);
     const finalPkg = finalProd.packages.find((p) => p.koliId === selectedAssignKoliId) || targetPkg;
 
@@ -442,6 +458,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     };
 
     setLastScan(result);
+    setShowResultOverlay(true);
     setNotFoundAlert(null);
     setUnmatchedBarcode(null);
     setShowAssignDrawer(false);
@@ -449,748 +466,747 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden border border-gray-200 flex flex-col max-h-[92vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 bg-gray-900 text-white">
-          <div className="flex items-center space-x-3">
-            <div className="p-2 bg-amber-500/20 text-amber-400 rounded-lg">
-              <Barcode className="w-6 h-6" />
+  const isCameraMode = inputSource === 'CAMERA';
+
+  // Reusable Scan Result Card (compact on mobile camera overlay, full on desktop/manual)
+  const renderNotFoundPanel = (compact: boolean) => {
+    if (!notFoundAlert) return null;
+    return (
+      <div
+        className={`${
+          compact ? 'p-3.5 rounded-t-2xl border-t shadow-2xl' : 'p-4 mb-4 rounded-xl border-2'
+        } bg-rose-50 border-rose-300 space-y-2.5 text-gray-900`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2 text-rose-800 min-w-0">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+            <div className="text-xs sm:text-sm font-bold leading-snug">{notFoundAlert}</div>
+          </div>
+          {compact && (
+            <button
+              type="button"
+              onClick={() => {
+                setNotFoundAlert(null);
+                setUnmatchedBarcode(null);
+                setShowAssignDrawer(false);
+                setShowResultOverlay(false);
+              }}
+              className="p-1.5 text-rose-700 hover:bg-rose-100 rounded-lg shrink-0"
+              aria-label="Kapat"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {unmatchedBarcode && (
+          <div className="flex flex-col sm:flex-row gap-2">
+            {onOpenAddProductWithBarcode && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAddProductWithBarcode(unmatchedBarcode);
+                }}
+                className="flex-1 min-h-[42px] py-2 px-3 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Yeni Ürün/Koli Ekle</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowAssignDrawer(!showAssignDrawer)}
+              className="flex-1 min-h-[42px] py-2 px-3 bg-gray-900 hover:bg-gray-800 text-amber-400 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5"
+            >
+              <LinkIcon className="w-4 h-4" />
+              <span>Mevcut Koliye Bağla</span>
+            </button>
+          </div>
+        )}
+
+        {showAssignDrawer && (
+          <div className="bg-white p-3 rounded-xl border border-rose-200 text-xs space-y-2.5 text-gray-900">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <select
+                value={selectedAssignProdId}
+                onChange={(e) => {
+                  setSelectedAssignProdId(e.target.value);
+                  const prod = products.find((p) => p.id === e.target.value);
+                  if (prod && prod.packages.length > 0) {
+                    setSelectedAssignKoliId(prod.packages[0].koliId);
+                  }
+                }}
+                className="w-full min-h-[40px] p-2 border border-gray-300 rounded-lg text-xs font-semibold"
+              >
+                <option value="">Ürün Seçiniz...</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.category})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedAssignKoliId}
+                onChange={(e) => setSelectedAssignKoliId(e.target.value)}
+                disabled={!selectedAssignProdId}
+                className="w-full min-h-[40px] p-2 border border-gray-300 rounded-lg text-xs font-semibold disabled:bg-gray-100"
+              >
+                <option value="">Koli Seçiniz...</option>
+                {products
+                  .find((p) => p.id === selectedAssignProdId)
+                  ?.packages.map((pkg) => (
+                    <option key={pkg.koliId} value={pkg.koliId}>
+                      {pkg.name} ({pkg.barcode || 'Barkodsuz'})
+                    </option>
+                  ))}
+              </select>
             </div>
-            <div>
-              <h3 className="text-lg font-bold">Hızlı Barkod Taraması & Koli İşlem Terminali</h3>
-              <p className="text-xs text-gray-400">
-                Kamera, Lazer Okuyucu veya Manuel Giriş ile stok ekleyin, çıkarın veya güncelleyin
-              </p>
+
+            <button
+              type="button"
+              onClick={handleAssignBarcodeToPackage}
+              disabled={!selectedAssignProdId || !selectedAssignKoliId}
+              className="w-full min-h-[40px] py-2 bg-amber-500 hover:bg-amber-400 disabled:bg-gray-300 text-gray-950 font-bold rounded-lg text-xs transition"
+            >
+              Barkodu Bağla
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderLastScanCard = (compact: boolean) => {
+    if (!lastScan) return null;
+    const accentClasses =
+      lastScan.actionType === 'IN'
+        ? 'bg-emerald-50 border-emerald-400'
+        : lastScan.actionType === 'OUT'
+        ? 'bg-rose-50 border-rose-400'
+        : lastScan.actionType === 'SET'
+        ? 'bg-purple-50 border-purple-400'
+        : 'bg-blue-50 border-blue-400';
+
+    const iconColor =
+      lastScan.actionType === 'IN'
+        ? 'text-emerald-600'
+        : lastScan.actionType === 'OUT'
+        ? 'text-rose-600'
+        : lastScan.actionType === 'SET'
+        ? 'text-purple-600'
+        : 'text-blue-600';
+
+    const actionLabel =
+      lastScan.actionType === 'IN'
+        ? 'GİRİŞ YAPILDI'
+        : lastScan.actionType === 'OUT'
+        ? 'ÇIKIŞ YAPILDI'
+        : lastScan.actionType === 'SET'
+        ? 'MİKTAR GÜNCELLENDİ'
+        : 'BİLGİ';
+
+    return (
+      <div
+        className={`${
+          compact ? 'p-3.5 rounded-t-2xl border-t-2 shadow-2xl' : 'p-4 sm:p-5 rounded-2xl border-2 mb-4 shadow-sm'
+        } ${accentClasses} text-gray-900 space-y-3`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2 min-w-0">
+            <CheckCircle2 className={`w-5 h-5 shrink-0 mt-0.5 ${iconColor}`} />
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-gray-600 tabular-nums">
+                {actionLabel} · {lastScan.timestamp}
+              </div>
+              <div className="text-sm sm:text-base font-black text-gray-900 truncate">
+                {lastScan.product.name}
+              </div>
+              <div className="text-xs text-gray-600 truncate">
+                Koli {lastScan.pkg.koliIndex}/{lastScan.product.packages.length} · {lastScan.pkg.name}
+                {lastScan.pkg.barcode ? ` · ${lastScan.pkg.barcode}` : ''}
+              </div>
             </div>
           </div>
-          <div className="flex items-center space-x-2">
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="text-right tabular-nums">
+              <div className="flex items-baseline justify-end gap-1.5">
+                {lastScan.oldQty !== lastScan.newQty && (
+                  <span className="text-xs text-gray-400 line-through">{lastScan.oldQty}</span>
+                )}
+                <span className="text-2xl font-black text-gray-950">{lastScan.newQty}</span>
+              </div>
+              <div className="text-[10px] font-semibold text-gray-500">adet</div>
+            </div>
+            {compact && (
+              <button
+                type="button"
+                onClick={() => setShowResultOverlay(false)}
+                className="p-1.5 text-gray-500 hover:text-gray-800 hover:bg-black/5 rounded-lg"
+                aria-label="Sonucu gizle"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Compact Quick Actions */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/10">
+          <button
+            type="button"
+            onClick={() => handleQuickCardAction('IN')}
+            className="min-h-[40px] px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>+1</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleQuickCardAction('OUT')}
+            className="min-h-[40px] px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs transition"
+          >
+            -1
+          </button>
+
+          <div className="flex items-center gap-1 bg-white/90 px-1.5 py-1 rounded-xl border border-gray-300">
+            <input
+              type="number"
+              min="0"
+              value={inlineQtyInput}
+              onChange={(e) => setInlineQtyInput(e.target.value)}
+              className="w-14 px-1.5 py-1 text-xs font-mono font-bold text-center border border-gray-200 rounded-lg focus:outline-none bg-white text-gray-900"
+            />
             <button
-              onClick={() => setSoundEnabled(!soundEnabled)}
-              className="p-2 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition"
-              title={soundEnabled ? 'Sesli Uyarı Açık' : 'Sesli Uyarı Kapalı'}
+              type="button"
+              onClick={() => {
+                const val = parseInt(inlineQtyInput, 10);
+                if (!isNaN(val)) {
+                  handleQuickCardAction('SET', Math.max(0, val));
+                }
+              }}
+              className="min-h-[30px] px-2.5 py-1 bg-purple-700 hover:bg-purple-800 text-white text-[11px] font-bold rounded-lg transition"
             >
-              {soundEnabled ? <Volume2 className="w-5 h-5 text-amber-400" /> : <VolumeX className="w-5 h-5" />}
+              Ayarla
             </button>
+          </div>
+
+          <span className="ml-auto text-[11px] font-bold text-amber-800 flex items-center gap-1 tabular-nums">
+            <PackageCheck className="w-3.5 h-3.5" />
+            {lastScan.completeSets} Set
+          </span>
+
+          {onOpenEditProduct && !compact && (
             <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenEditProduct(lastScan.product);
+              }}
+              className="min-h-[40px] px-3 py-1.5 bg-gray-900 hover:bg-gray-800 text-amber-400 font-bold rounded-xl text-xs transition flex items-center gap-1"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>Düzenle</span>
+            </button>
+          )}
+        </div>
+
+        {!compact && lastScan.missingPackages.length > 0 && (
+          <div className="text-xs text-amber-900 bg-amber-100/70 px-3 py-2 rounded-xl border border-amber-200">
+            <strong>Eksik Koliler:</strong>{' '}
+            {lastScan.missingPackages
+              .map((mp) => `Koli ${mp.koliIndex} (-${mp.missingCount})`)
+              .join(', ')}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center ${
+        isCameraMode ? 'bg-black sm:bg-black/70' : 'bg-white sm:bg-black/70'
+      } sm:backdrop-blur-sm p-0 sm:p-4`}
+    >
+      <style>{`
+        @keyframes scanLineMove {
+          0% { top: 8%; }
+          50% { top: 90%; }
+          100% { top: 8%; }
+        }
+        .laser-line {
+          animation: scanLineMove 2s ease-in-out infinite;
+        }
+      `}</style>
+
+      <div
+        className={`w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] sm:max-w-3xl flex flex-col overflow-hidden sm:rounded-2xl sm:shadow-2xl sm:border ${
+          isCameraMode
+            ? 'bg-black text-white sm:bg-white sm:text-gray-900 sm:border-gray-200'
+            : 'bg-white text-gray-900 sm:border-gray-200'
+        }`}
+      >
+        {/* Compact Top Header (~52px on mobile) */}
+        <div className="flex items-center justify-between px-3 sm:px-5 h-14 bg-gray-900 text-white shrink-0 border-b border-gray-800">
+          <div className="flex items-center gap-2 min-w-0">
+            <Barcode className="w-5 h-5 text-amber-400 shrink-0" />
+            <h3 className="text-sm sm:text-base font-bold truncate">Barkod Tara</h3>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {/* Single Flash Button in Camera Mode */}
+            {isCameraMode && isCameraActive && (
+              <button
+                type="button"
+                onClick={toggleFlashlight}
+                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1 ${
+                  isFlashOn
+                    ? 'bg-amber-400 text-gray-950'
+                    : 'text-amber-400 hover:bg-gray-800'
+                }`}
+                title="Flaş Aç / Kapat"
+                aria-label="Flaş Aç veya Kapat"
+              >
+                {isFlashOn ? <ZapOff className="w-4 h-4" /> : <Zap className="w-4 h-4" />}
+                <span className="hidden sm:inline">{isFlashOn ? 'Flaş Açık' : 'Flaş'}</span>
+              </button>
+            )}
+
+            {/* Switch Camera in Camera Mode */}
+            {isCameraMode && (
+              <button
+                type="button"
+                onClick={handleSwitchCamera}
+                className="min-h-[44px] min-w-[44px] px-2 text-gray-200 hover:text-white rounded-xl hover:bg-gray-800 transition flex items-center justify-center"
+                title="Kamerayı Çevir"
+                aria-label="Kamerayı Çevir"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled(!soundEnabled)}
+              className="min-h-[44px] min-w-[44px] text-gray-300 hover:text-white rounded-xl hover:bg-gray-800 transition flex items-center justify-center"
+              title={soundEnabled ? 'Sesli Uyarı Açık' : 'Sesli Uyarı Kapalı'}
+              aria-label="Ses Ayarı"
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-4 h-4 text-amber-400" />
+              ) : (
+                <VolumeX className="w-4 h-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={onClose}
-              className="p-2 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition"
+              className="min-h-[44px] min-w-[44px] text-gray-300 hover:text-white rounded-xl hover:bg-gray-800 transition flex items-center justify-center"
+              aria-label="Kapat"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Scan Mode Toggle: IN (+1) / OUT (-1) / SET (Miktar Güncelle) / INFO */}
-        <div className="p-4 bg-gray-50 border-b border-gray-200">
-          <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">
-            1. Okutma İşlem Modunu Seçin:
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {/* Compact Single-Line Scan Mode Strip */}
+        <div
+          className={`px-2.5 sm:px-4 py-2 border-b shrink-0 ${
+            isCameraMode
+              ? 'bg-gray-950 border-gray-800 sm:bg-gray-50 sm:border-gray-200'
+              : 'bg-gray-50 border-gray-200'
+          }`}
+        >
+          <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
               onClick={() => setScanMode('IN')}
-              className={`flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl font-bold text-xs border-2 transition ${
+              className={`min-h-[40px] px-1.5 rounded-xl font-bold text-[11px] sm:text-xs transition flex items-center justify-center gap-1 whitespace-nowrap ${
                 scanMode === 'IN'
-                  ? 'bg-emerald-600 border-emerald-700 text-white shadow-md'
-                  : 'bg-white border-gray-200 text-gray-700 hover:border-emerald-500'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : isCameraMode
+                  ? 'bg-gray-900 text-gray-300 sm:bg-white sm:text-gray-700 sm:border sm:border-gray-200'
+                  : 'bg-white text-gray-700 border border-gray-200'
               }`}
             >
-              <ArrowDownCircle className="w-4 h-4" />
-              <span>STOK GİRİŞİ (+1)</span>
+              <ArrowDownCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>+1 Giriş</span>
             </button>
 
             <button
               type="button"
               onClick={() => setScanMode('OUT')}
-              className={`flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl font-bold text-xs border-2 transition ${
+              className={`min-h-[40px] px-1.5 rounded-xl font-bold text-[11px] sm:text-xs transition flex items-center justify-center gap-1 whitespace-nowrap ${
                 scanMode === 'OUT'
-                  ? 'bg-rose-600 border-rose-700 text-white shadow-md'
-                  : 'bg-white border-gray-200 text-gray-700 hover:border-rose-500'
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : isCameraMode
+                  ? 'bg-gray-900 text-gray-300 sm:bg-white sm:text-gray-700 sm:border sm:border-gray-200'
+                  : 'bg-white text-gray-700 border border-gray-200'
               }`}
             >
-              <ArrowUpCircle className="w-4 h-4" />
-              <span>SEVKİYAT (-1)</span>
+              <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>-1 Çıkış</span>
             </button>
 
             <button
               type="button"
               onClick={() => setScanMode('SET')}
-              className={`flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl font-bold text-xs border-2 transition ${
+              className={`min-h-[40px] px-1.5 rounded-xl font-bold text-[11px] sm:text-xs transition flex items-center justify-center gap-1 whitespace-nowrap ${
                 scanMode === 'SET'
-                  ? 'bg-purple-600 border-purple-700 text-white shadow-md'
-                  : 'bg-white border-gray-200 text-gray-700 hover:border-purple-500'
+                  ? 'bg-purple-600 text-white shadow-sm'
+                  : isCameraMode
+                  ? 'bg-gray-900 text-gray-300 sm:bg-white sm:text-gray-700 sm:border sm:border-gray-200'
+                  : 'bg-white text-gray-700 border border-gray-200'
               }`}
             >
-              <Sliders className="w-4 h-4" />
-              <span>MİKTAR GÜNCELLE</span>
+              <Sliders className="w-3.5 h-3.5 shrink-0" />
+              <span>Miktar</span>
             </button>
 
             <button
               type="button"
               onClick={() => setScanMode('INFO')}
-              className={`flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl font-bold text-xs border-2 transition ${
+              className={`min-h-[40px] px-1.5 rounded-xl font-bold text-[11px] sm:text-xs transition flex items-center justify-center gap-1 whitespace-nowrap ${
                 scanMode === 'INFO'
-                  ? 'bg-blue-600 border-blue-700 text-white shadow-md'
-                  : 'bg-white border-gray-200 text-gray-700 hover:border-blue-500'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : isCameraMode
+                  ? 'bg-gray-900 text-gray-300 sm:bg-white sm:text-gray-700 sm:border sm:border-gray-200'
+                  : 'bg-white text-gray-700 border border-gray-200'
               }`}
             >
-              <Search className="w-4 h-4" />
-              <span>SORGULA / DÜZENLE</span>
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <span>Sorgula</span>
             </button>
           </div>
         </div>
 
-        {/* Input Source Selector & Reader Area */}
-        <div className="p-5 flex-1 overflow-y-auto">
-          {/* Input Source Tabs */}
-          <div className="flex space-x-2 mb-4">
-            <button
-              type="button"
-              onClick={() => {
-                setInputSource('USB_KEYBOARD');
-              }}
-              className={`flex-1 flex items-center justify-center space-x-2 py-2.5 px-4 rounded-lg text-xs sm:text-sm font-semibold border ${
-                inputSource === 'USB_KEYBOARD'
-                  ? 'bg-amber-500/10 border-amber-500 text-amber-800'
-                  : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
-              }`}
-            >
-              <Keyboard className="w-4 h-4 text-amber-600" />
-              <span>USB Barkod Okuyucu & Manuel Giriş</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setInputSource('CAMERA');
-              }}
-              className={`flex-1 flex items-center justify-center space-x-2 py-2.5 px-4 rounded-lg text-xs sm:text-sm font-semibold border ${
-                inputSource === 'CAMERA'
-                  ? 'bg-amber-500/10 border-amber-500 text-amber-800'
-                  : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
-              }`}
-            >
-              <Camera className="w-4 h-4 text-amber-600" />
-              <span>Canlı Kamera & Fotoğraftan Tara</span>
-            </button>
-          </div>
+        {/* Desktop Source Tabs (hidden on mobile camera mode to maximize viewfinder) */}
+        <div
+          className={`px-4 pt-3 pb-2 shrink-0 ${
+            isCameraMode ? 'hidden sm:flex' : 'flex'
+          } items-center gap-2 bg-white`}
+        >
+          <button
+            type="button"
+            onClick={() => setInputSource('USB_KEYBOARD')}
+            className={`flex-1 min-h-[42px] flex items-center justify-center gap-2 px-3 rounded-xl text-xs sm:text-sm font-semibold border transition ${
+              inputSource === 'USB_KEYBOARD'
+                ? 'bg-amber-50 border-amber-500 text-amber-900'
+                : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            <Keyboard className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>USB / Manuel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setInputSource('CAMERA')}
+            className={`flex-1 min-h-[42px] flex items-center justify-center gap-2 px-3 rounded-xl text-xs sm:text-sm font-semibold border transition ${
+              inputSource === 'CAMERA'
+                ? 'bg-amber-50 border-amber-500 text-amber-900'
+                : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            <Camera className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Canlı Kamera</span>
+          </button>
+        </div>
 
-          {/* USB / KEYBOARD INPUT MODE */}
-          {inputSource === 'USB_KEYBOARD' && (
-            <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-4 mb-4">
+        {/* BODY: Full-screen Live Camera on Mobile OR Roomy USB/Desktop Area */}
+        {isCameraMode ? (
+          <div className="flex-1 min-h-0 flex flex-col sm:overflow-y-auto sm:p-4 sm:pt-2 bg-black sm:bg-white">
+            {/* Video Viewport: edge-to-edge full height on mobile */}
+            <div className="relative flex-1 min-h-0 w-full bg-black overflow-hidden flex items-center justify-center sm:flex-none sm:h-[360px] sm:rounded-2xl sm:border sm:border-gray-800">
+              <video
+                ref={videoRef}
+                className="w-full h-full object-cover sm:object-contain bg-black"
+                playsInline
+                autoPlay
+                muted
+              />
+
+              {/* Centered Targeting Frame */}
+              {isCameraActive && !cameraError && (
+                <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center px-6">
+                  <div className="w-full max-w-[320px] aspect-[16/10] border-2 border-amber-400/75 rounded-2xl relative overflow-hidden shadow-[0_0_0_9999px_rgba(0,0,0,0.32)]">
+                    <div className="laser-line absolute left-2 right-2 h-0.5 bg-amber-400 shadow-[0_0_10px_#f59e0b]" />
+                    <div className="absolute top-0 left-0 w-6 h-6 border-t-4 border-l-4 border-amber-400 rounded-tl-xl" />
+                    <div className="absolute top-0 right-0 w-6 h-6 border-t-4 border-r-4 border-amber-400 rounded-tr-xl" />
+                    <div className="absolute bottom-0 left-0 w-6 h-6 border-b-4 border-l-4 border-amber-400 rounded-bl-xl" />
+                    <div className="absolute bottom-0 right-0 w-6 h-6 border-b-4 border-r-4 border-amber-400 rounded-br-xl" />
+                  </div>
+                  <p className="mt-4 text-xs font-medium text-white/90 bg-black/50 backdrop-blur-xs px-3 py-1 rounded-full">
+                    Barkodu çerçeve içine getirin
+                  </p>
+                </div>
+              )}
+
+              {/* Camera Error / Permission Overlay */}
+              {cameraError && (
+                <div className="absolute inset-0 bg-gray-950/95 p-5 flex flex-col items-center justify-center overflow-y-auto z-20">
+                  <div className="w-full max-w-sm bg-gray-900 border border-rose-700/70 rounded-2xl p-4 text-white space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <Lock className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                      <div>
+                        <h4 className="text-sm font-bold text-rose-200">
+                          {isPermissionDenied ? 'Kamera İzni Engellendi' : 'Kamera Başlatılamadı'}
+                        </h4>
+                        <p className="text-xs text-gray-300 mt-1 leading-relaxed">{cameraError}</p>
+                      </div>
+                    </div>
+
+                    {isPermissionDenied && (
+                      <div className="bg-gray-950/70 p-3 rounded-xl border border-gray-800 space-y-1 text-xs text-gray-300">
+                        <div className="font-semibold text-amber-300 flex items-center gap-1.5">
+                          <Info className="w-3.5 h-3.5 shrink-0" />
+                          <span>İzni açmak için:</span>
+                        </div>
+                        <p>1. Adres çubuğundaki kilit/ayar simgesine dokunun.</p>
+                        <p>2. Kamera iznini <strong>İzin Ver</strong> yapın.</p>
+                        <p>3. Aşağıdaki <strong>Yeniden Başlat</strong> butonuna basın.</p>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => startCamera(selectedCameraId || undefined)}
+                        className="w-full min-h-[44px] px-4 py-2 bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                        <span>Kamerayı Yeniden Başlat</span>
+                      </button>
+
+                      <label className="w-full min-h-[44px] cursor-pointer px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5">
+                        <Camera className="w-4 h-4" />
+                        <span>Fotoğraf Çek & Okut</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={handlePhotoUpload}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopCamera();
+                          setInputSource('USB_KEYBOARD');
+                        }}
+                        className="w-full min-h-[44px] px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 font-semibold rounded-xl text-xs border border-gray-700 transition"
+                      >
+                        Manuel / USB Girişine Geç
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Mobile Bottom Result / Not-Found Overlay Sheet */}
+              {showResultOverlay && (notFoundAlert || lastScan) && (
+                <div className="sm:hidden absolute inset-x-0 bottom-0 z-30 max-h-[55%] overflow-y-auto">
+                  {notFoundAlert ? renderNotFoundPanel(true) : renderLastScanCard(true)}
+                </div>
+              )}
+
+              {/* Subtle Toggle Pill to Re-open Last Scan on Mobile */}
+              {!showResultOverlay && lastScan && !cameraError && (
+                <button
+                  type="button"
+                  onClick={() => setShowResultOverlay(true)}
+                  className="sm:hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-3.5 py-2 rounded-full bg-gray-900/90 border border-gray-700 text-white text-xs font-semibold backdrop-blur-md flex items-center gap-1.5 shadow-lg max-w-[90%]"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="truncate">
+                    Son: {lastScan.product.name} ({lastScan.newQty})
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {/* Bottom Thumb Controls Bar */}
+            <div className="shrink-0 bg-gray-950 border-t border-gray-800 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:bg-gray-50 sm:border sm:border-gray-200 sm:rounded-xl sm:mt-3 sm:pb-2.5 flex flex-col gap-2">
+              {availableCameras.length > 1 && (
+                <select
+                  value={selectedCameraId || 'environment'}
+                  onChange={(e) => {
+                    const newCamId = e.target.value;
+                    setSelectedCameraId(newCamId);
+                    startCamera(newCamId);
+                  }}
+                  className="w-full min-h-[40px] bg-gray-900 sm:bg-white text-amber-300 sm:text-gray-800 text-xs font-medium rounded-xl border border-gray-700 sm:border-gray-300 px-3 py-1.5 focus:outline-none truncate"
+                >
+                  <option value="environment">Ana Arka Kamera (Önerilen)</option>
+                  <option value="user">Ön Kamera</option>
+                  {availableCameras.map((cam, idx) => {
+                    if (cam.id === 'environment' || cam.id === 'user') return null;
+                    return (
+                      <option key={cam.id} value={cam.id}>
+                        {cam.label || `Ek Kamera ${idx + 1}`}
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+
+              <div className="grid grid-cols-4 sm:flex sm:items-center sm:justify-between gap-2">
+                {/* Mobile switch to Manual */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopCamera();
+                    setInputSource('USB_KEYBOARD');
+                  }}
+                  className="sm:hidden min-h-[44px] px-2 bg-gray-900 hover:bg-gray-800 text-gray-200 text-[11px] font-semibold rounded-xl border border-gray-700 flex flex-col items-center justify-center gap-0.5"
+                >
+                  <Keyboard className="w-4 h-4 text-amber-400" />
+                  <span>Manuel</span>
+                </button>
+
+                <label className="min-h-[44px] cursor-pointer px-2 sm:px-3.5 bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] sm:text-xs font-bold rounded-xl transition flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5">
+                  <Camera className="w-4 h-4" />
+                  <span>Fotoğraf</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                <label className="min-h-[44px] cursor-pointer px-2 sm:px-3.5 bg-gray-900 sm:bg-white hover:bg-gray-800 sm:hover:bg-gray-100 text-amber-300 sm:text-gray-800 text-[11px] sm:text-xs font-semibold rounded-xl border border-gray-700 sm:border-gray-300 transition flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5">
+                  <Upload className="w-4 h-4" />
+                  <span>Galeri</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={toggleCamera}
+                  className={`min-h-[44px] px-2 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-bold transition flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 sm:ml-auto ${
+                    isCameraActive
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                      : 'bg-amber-500 hover:bg-amber-400 text-gray-950'
+                  }`}
+                >
+                  {isCameraActive ? (
+                    <>
+                      <CameraOff className="w-4 h-4" />
+                      <span>Durdur</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-4 h-4" />
+                      <span>Başlat</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Desktop Results Below Camera */}
+            <div className="hidden sm:block mt-4">
+              {renderNotFoundPanel(false)}
+              {renderLastScanCard(false)}
+            </div>
+          </div>
+        ) : (
+          /* USB / Manual Input View */
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 bg-white">
+            <div className="bg-amber-50/50 border border-amber-200 rounded-2xl p-4 mb-4">
               <form onSubmit={handleFormSubmit} className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
-                  <Barcode className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <Barcode className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                   <input
                     ref={inputRef}
                     type="text"
                     value={manualBarcode}
                     onChange={(e) => setManualBarcode(e.target.value)}
-                    placeholder="Barkod okutun veya numarayı yazıp Enter'a basın..."
-                    className="w-full pl-11 pr-4 py-3 rounded-lg border-2 border-amber-400 focus:border-amber-600 focus:outline-none text-base font-mono bg-white text-gray-900 shadow-sm"
+                    placeholder="Barkod okutun veya yazıp Enter'a basın..."
+                    className="w-full min-h-[46px] pl-11 pr-4 py-2.5 rounded-xl border border-amber-400 focus:border-amber-600 focus:outline-none text-base font-mono bg-white text-gray-900"
                     autoFocus
                   />
                 </div>
 
                 {scanMode === 'SET' && (
-                  <div className="w-full sm:w-36">
-                    <input
-                      type="number"
-                      min="0"
-                      value={targetSetQty}
-                      onChange={(e) => setTargetSetQty(e.target.value)}
-                      placeholder="Hedef Adet"
-                      className="w-full px-3 py-3 rounded-lg border-2 border-purple-400 focus:border-purple-600 focus:outline-none text-base font-mono bg-white text-gray-900 font-bold"
-                    />
-                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    value={targetSetQty}
+                    onChange={(e) => setTargetSetQty(e.target.value)}
+                    placeholder="Hedef Adet"
+                    className="w-full sm:w-32 min-h-[46px] px-3 py-2.5 rounded-xl border border-purple-400 focus:border-purple-600 focus:outline-none text-base font-mono bg-white text-gray-900 font-bold"
+                  />
                 )}
 
                 <button
                   type="submit"
-                  className="px-6 py-3 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg shadow-sm transition whitespace-nowrap"
+                  className="min-h-[46px] px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-gray-950 font-extrabold text-sm rounded-xl transition whitespace-nowrap shrink-0"
                 >
                   Okut & İşle
                 </button>
               </form>
-              <div className="flex items-center justify-between text-xs text-gray-500 mt-2 px-1">
-                <span>⚡ Lazer okuyucunuz otomatik Enter gönderir. Manuel numara girip "Okut & İşle" butonuna da basabilirsiniz.</span>
-              </div>
+              <p className="text-xs text-gray-500 mt-2">
+                Lazer okuyucular otomatik Enter gönderir. Barkod numarasını elle girip onaylayabilirsiniz.
+              </p>
             </div>
-          )}
 
-          {/* CAMERA SCANNER MODE */}
-          {inputSource === 'CAMERA' && (
-            <div className="bg-gray-900 rounded-xl p-4 mb-4 text-white flex flex-col items-center">
-              <style>{`
-                #qr-reader-container {
-                  position: relative !important;
-                  width: 100% !important;
-                }
-                #qr-reader-container video {
-                  width: 100% !important;
-                  height: 100% !important;
-                  max-height: 280px;
-                  object-fit: contain !important;
-                  border-radius: 0.5rem;
-                  background-color: #000;
-                }
-                #qr-reader-container canvas {
-                  display: none !important;
-                }
-                #qr-reader-container img[alt="Info icon"], #qr-reader-container img {
-                  display: none !important;
-                }
-                @keyframes scanLineMove {
-                  0% { top: 10%; }
-                  50% { top: 85%; }
-                  100% { top: 10%; }
-                }
-                .laser-line {
-                  animation: scanLineMove 2s ease-in-out infinite;
-                }
-              `}</style>
+            {renderNotFoundPanel(false)}
+            {renderLastScanCard(false)}
 
-              <div className="relative w-full max-w-sm rounded-lg overflow-hidden bg-black min-h-[250px] flex items-center justify-center border border-gray-700">
-                <video
-                  ref={videoRef}
-                  className="w-full h-full max-h-[280px] object-contain rounded-lg bg-black"
-                  playsInline
-                  autoPlay
-                  muted
-                />
-
-                {isCameraActive && (
-                  <>
-                    {/* Floating Torch Flashlight Overlay Button on Live Video */}
-                    <button
-                      type="button"
-                      onClick={toggleFlashlight}
-                      className={`absolute top-2.5 right-2.5 z-20 px-2.5 py-1.5 rounded-xl text-xs font-black shadow-xl transition-all flex items-center space-x-1.5 active:scale-95 border ${
-                        isFlashOn
-                          ? 'bg-amber-400 text-gray-950 border-amber-300 ring-2 ring-amber-400/50 shadow-amber-500/50'
-                          : 'bg-black/70 hover:bg-black/90 text-amber-400 border-amber-500/50 backdrop-blur-md'
-                      }`}
-                      title="Flaş / Işık (LED) Aç veya Kapat"
-                    >
-                      {isFlashOn ? <ZapOff className="w-4 h-4 text-gray-950" /> : <Zap className="w-4 h-4 text-amber-400 animate-pulse" />}
-                      <span>{isFlashOn ? 'Flaş AÇIK' : 'Flaş Aç'}</span>
-                    </button>
-
-                    <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-4">
-                      {/* Visual Target Area */}
-                      <div className="w-full h-40 border-2 border-amber-400/80 rounded-xl relative shadow-[0_0_20px_rgba(245,158,11,0.25)] overflow-hidden">
-                        {/* Laser Line */}
-                        <div className="laser-line absolute left-0 right-0 h-0.5 bg-amber-400 shadow-[0_0_10px_#f59e0b]" />
-                        {/* Corner Accents */}
-                        <div className="absolute top-0 left-0 w-4 h-4 border-t-4 border-l-4 border-amber-400" />
-                        <div className="absolute top-0 right-0 w-4 h-4 border-t-4 border-r-4 border-amber-400" />
-                        <div className="absolute bottom-0 left-0 w-4 h-4 border-b-4 border-l-4 border-amber-400" />
-                        <div className="absolute bottom-0 right-0 w-4 h-4 border-b-4 border-r-4 border-amber-400" />
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-center justify-between w-full mt-3 gap-2 flex-wrap">
-                <div className="flex items-center space-x-2">
-                  <span className="text-xs text-gray-300 font-medium">
-                    {isCameraActive ? '📷 Canlı kamera aktif - Barkodu hizalayın' : 'Kamera kapalı'}
-                  </span>
-
-                  {/* Camera Selection Dropdown */}
-                  <select
-                    value={selectedCameraId || 'environment'}
-                    onChange={(e) => {
-                      const newCamId = e.target.value;
-                      setSelectedCameraId(newCamId);
-                      startCamera(newCamId);
+            {/* Session Scan History List */}
+            {sessionScans.length > 0 && (
+              <div className="mt-4">
+                <div className="flex items-center justify-between text-xs font-semibold text-gray-500 mb-2">
+                  <span>BU OTURUMDAKİ İŞLEMLER ({sessionScans.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSessionScans([]);
+                      setLastScan(null);
                     }}
-                    className="bg-gray-800 text-amber-400 text-xs rounded-lg border border-gray-700 px-2 py-1 focus:outline-none max-w-[200px] truncate"
+                    className="text-amber-700 hover:text-amber-800 font-bold"
                   >
-                    <option value="environment">📷 Ana Arka Kamera (Önerilen)</option>
-                    <option value="user">🤳 Ön Kamera</option>
-                    {availableCameras.map((cam, idx) => {
-                      if (cam.id === 'environment' || cam.id === 'user') return null;
-                      return (
-                        <option key={cam.id} value={cam.id}>
-                          {cam.label || `Ek Kamera ${idx + 1}`}
-                        </option>
-                      );
-                    })}
-                  </select>
+                    Temizle
+                  </button>
                 </div>
-
-                <div className="flex items-center space-x-1.5 flex-wrap gap-y-1.5">
-                  {/* Flaş / LED Işık Butonu */}
-                  {isCameraActive && (
-                    <button
-                      type="button"
-                      onClick={toggleFlashlight}
-                      className={`px-3 py-2 rounded-lg text-xs font-bold border transition flex items-center space-x-1.5 min-h-[44px] ${
-                        isFlashOn
-                          ? 'bg-amber-400 text-gray-950 border-amber-300 shadow-md ring-2 ring-amber-400/40'
-                          : 'bg-gray-800 text-amber-400 border-gray-700 hover:bg-gray-700'
-                      }`}
-                      title="Karanlık depo ortamında kameranın LED ışığını (flaş) yakıp söndürür"
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {sessionScans.map((item, index) => (
+                    <div
+                      key={`${item.pkg.koliId}-${index}`}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-gray-50 border border-gray-200 text-xs"
                     >
-                      {isFlashOn ? <ZapOff className="w-4 h-4" /> : <Zap className="w-4 h-4 fill-amber-400" />}
-                      <span>{isFlashOn ? 'Flaş Kapat' : 'Flaş / Işık Aç'}</span>
-                    </button>
-                  )}
-
-                  {/* Kamerayı Çevir (Ön / Arka Değiştir) */}
-                  <button
-                    type="button"
-                    onClick={handleSwitchCamera}
-                    className="px-2.5 py-2 bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold text-xs rounded-lg shadow-sm transition flex items-center space-x-1 min-h-[44px]"
-                    title="Ön ve Arka Kamerayı Değiştir"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span>Kamerayı Çevir</span>
-                  </button>
-
-                  <label className="cursor-pointer px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg transition flex items-center space-x-1 shadow-sm" title="Telefonun kendi kamerasıyla net fotoğraf çekip anında oku">
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>📸 Fotoğraf Çek & Okut</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      onChange={handlePhotoUpload}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <label className="cursor-pointer px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-amber-400 text-xs font-semibold rounded-lg border border-gray-700 transition flex items-center space-x-1">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Galeriden Tara</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePhotoUpload}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={toggleCamera}
-                    className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                      isCameraActive
-                        ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                    }`}
-                  >
-                    {isCameraActive ? (
-                      <>
-                        <CameraOff className="w-3.5 h-3.5" />
-                        <span>Kapat</span>
-                      </>
-                    ) : (
-                      <>
-                        <Camera className="w-3.5 h-3.5" />
-                        <span>Aç</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {cameraError && (
-                <div className="mt-3 p-4 bg-rose-950/80 border-2 border-rose-700/80 rounded-xl text-xs text-rose-100 w-full flex flex-col gap-3 shadow-lg">
-                  <div className="flex items-start space-x-2.5">
-                    <Lock className="w-5 h-5 text-rose-400 flex-shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <div className="font-bold text-sm text-rose-200">
-                        {isPermissionDenied ? '🔒 Kamera Erişim İzni Engellendi' : '⚠️ Kamera Başlatılamadı'}
+                      <div className="min-w-0 truncate">
+                        <span className="font-bold text-gray-900">{item.product.name}</span>
+                        <span className="text-gray-500"> · {item.pkg.name}</span>
                       </div>
-                      <p className="text-rose-300 leading-relaxed">{cameraError}</p>
-                    </div>
-                  </div>
-
-                  {isPermissionDenied && (
-                    <div className="bg-rose-900/60 p-3 rounded-lg border border-rose-800/60 space-y-1.5 text-rose-200 text-xs">
-                      <div className="font-bold text-amber-300 flex items-center space-x-1">
-                        <Info className="w-4 h-4 flex-shrink-0" />
-                        <span>Kamera İznini Nasıl Açabilirsiniz?</span>
+                      <div className="flex items-center gap-2 shrink-0 tabular-nums font-mono">
+                        <span className="hidden sm:inline text-gray-400">{item.pkg.barcode}</span>
+                        <span className="font-bold text-gray-900">
+                          {item.oldQty} → {item.newQty}
+                        </span>
                       </div>
-                      <ol className="list-decimal list-inside space-y-1 text-rose-200/90 pl-1">
-                        <li>Tarayıcınızın adres çubuğundaki kilit (🔒) veya ayarlar simgesine dokunun.</li>
-                        <li>Kamera seçeneğini <strong>"İzin Ver" / "Allow"</strong> olarak değiştirin.</li>
-                        <li>İzni değiştirdikten sonra aşağıdaki <strong>"Kamerayı Yeniden Başlat"</strong> butonuna dokunun.</li>
-                      </ol>
                     </div>
-                  )}
-
-                  <div className="flex items-center space-x-2 flex-wrap gap-y-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => startCamera(selectedCameraId || undefined)}
-                      className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold rounded-lg text-xs transition flex items-center space-x-1.5 shadow"
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                      <span>Kamerayı Yeniden Başlat</span>
-                    </button>
-
-                    <label className="cursor-pointer px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-xs transition flex items-center space-x-1.5 shadow">
-                      <Camera className="w-4 h-4" />
-                      <span>📸 Fotoğraf Çek & Okut (İzin İstemez)</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={handlePhotoUpload}
-                        className="hidden"
-                      />
-                    </label>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        stopCamera();
-                        setInputSource('USB_KEYBOARD');
-                      }}
-                      className="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 font-semibold rounded-lg text-xs border border-gray-700 transition"
-                    >
-                      <span>⌨️ Manuel / USB Girişine Geç</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Not Found Alert & Action Panel */}
-          {notFoundAlert && (
-            <div className="p-4 mb-4 bg-rose-50 border-2 border-rose-300 rounded-xl space-y-3 animate-shake">
-              <div className="flex items-center space-x-3 text-rose-800">
-                <AlertTriangle className="w-6 h-6 text-rose-600 flex-shrink-0" />
-                <div className="text-sm font-bold">{notFoundAlert}</div>
-              </div>
-
-              {unmatchedBarcode && (
-                <div className="pt-2 border-t border-rose-200 flex flex-col sm:flex-row gap-2">
-                  {onOpenAddProductWithBarcode && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenAddProductWithBarcode(unmatchedBarcode);
-                      }}
-                      className="flex-1 py-2 px-3 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg shadow-sm transition flex items-center justify-center space-x-1.5"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Bu Barkod İle Yeni Ürün/Koli Ekle</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setShowAssignDrawer(!showAssignDrawer)}
-                    className="flex-1 py-2 px-3 bg-gray-900 hover:bg-gray-800 text-amber-400 text-xs font-bold rounded-lg shadow-sm transition flex items-center justify-center space-x-1.5"
-                  >
-                    <LinkIcon className="w-4 h-4" />
-                    <span>Mevcut Bir Ürünün Kolisine Bağla</span>
-                  </button>
-                </div>
-              )}
-
-              {/* Inline drawer to bind unmatched barcode */}
-              {showAssignDrawer && (
-                <div className="bg-white p-3.5 rounded-lg border border-rose-200 text-xs space-y-3 text-gray-900">
-                  <div className="font-bold text-gray-800">
-                    "{unmatchedBarcode}" barkodunu hangi ürüne ve koliye atamak istiyorsunuz?
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-bold text-gray-500 mb-1">
-                        Ürün Seçin:
-                      </label>
-                      <select
-                        value={selectedAssignProdId}
-                        onChange={(e) => {
-                          setSelectedAssignProdId(e.target.value);
-                          const prod = products.find((p) => p.id === e.target.value);
-                          if (prod && prod.packages.length > 0) {
-                            setSelectedAssignKoliId(prod.packages[0].koliId);
-                          }
-                        }}
-                        className="w-full p-2 border border-gray-300 rounded-lg text-xs font-semibold"
-                      >
-                        <option value="">-- Ürün Seçiniz --</option>
-                        {products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} ({p.category})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-gray-500 mb-1">
-                        Koli Seçin:
-                      </label>
-                      <select
-                        value={selectedAssignKoliId}
-                        onChange={(e) => setSelectedAssignKoliId(e.target.value)}
-                        disabled={!selectedAssignProdId}
-                        className="w-full p-2 border border-gray-300 rounded-lg text-xs font-semibold disabled:bg-gray-100"
-                      >
-                        <option value="">-- Koli Seçiniz --</option>
-                        {products
-                          .find((p) => p.id === selectedAssignProdId)
-                          ?.packages.map((pkg) => (
-                            <option key={pkg.koliId} value={pkg.koliId}>
-                              {pkg.name} (Mevcut Barkod: {pkg.barcode})
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleAssignBarcodeToPackage}
-                    disabled={!selectedAssignProdId || !selectedAssignKoliId}
-                    className="w-full py-2 bg-amber-600 hover:bg-amber-700 disabled:bg-gray-300 text-white font-bold rounded-lg text-xs transition"
-                  >
-                    Barkodu Atayarak Stok Güncelle
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Last Scan Success Card & Interactive Actions */}
-          {lastScan && (
-            <div
-              className={`p-5 rounded-2xl border-2 mb-4 shadow-sm transition-all ${
-                lastScan.actionType === 'IN'
-                  ? 'bg-emerald-50/80 border-emerald-400'
-                  : lastScan.actionType === 'OUT'
-                  ? 'bg-rose-50/80 border-rose-400'
-                  : lastScan.actionType === 'SET'
-                  ? 'bg-purple-50/80 border-purple-400'
-                  : 'bg-blue-50/80 border-blue-400'
-              }`}
-            >
-              <div className="flex items-start justify-between border-b border-black/10 pb-3 mb-3">
-                <div className="flex items-center space-x-2">
-                  <CheckCircle2
-                    className={`w-6 h-6 ${
-                      lastScan.actionType === 'IN'
-                        ? 'text-emerald-600'
-                        : lastScan.actionType === 'OUT'
-                        ? 'text-rose-600'
-                        : lastScan.actionType === 'SET'
-                        ? 'text-purple-600'
-                        : 'text-blue-600'
-                    }`}
-                  />
-                  <div>
-                    <div className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                      {lastScan.actionType === 'IN'
-                        ? 'STOK GİRİŞİ YAPILDI'
-                        : lastScan.actionType === 'OUT'
-                        ? 'STOK ÇIKIŞI YAPILDI'
-                        : lastScan.actionType === 'SET'
-                        ? 'MİKTAR GÜNCELLENDİ'
-                        : 'STOK BİLGİ SORGULANDI'}{' '}
-                      • {lastScan.timestamp}
-                    </div>
-                    <div className="text-lg font-black text-gray-900">{lastScan.product.name}</div>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="inline-block px-3 py-1 bg-gray-900 text-amber-400 text-xs font-black rounded-md">
-                    KOLİ {lastScan.pkg.koliIndex}/{lastScan.product.packages.length}
-                  </span>
-                  <div className="text-[11px] font-mono text-gray-500 mt-1">{lastScan.pkg.barcode}</div>
+                  ))}
                 </div>
               </div>
-
-              {/* Koli Name & Quantity change */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center mb-4">
-                <div>
-                  <div className="text-xs text-gray-500 font-semibold">Okunan Koli / Takım:</div>
-                  <div className="text-sm font-bold text-gray-800">{lastScan.pkg.name}</div>
-                  <div className="text-xs text-gray-500">Kategori: {lastScan.product.category}</div>
-                </div>
-                <div className="text-left sm:text-right">
-                  <div className="text-xs text-gray-500 font-semibold">Güncel Koli Stok Adedi:</div>
-                  <div className="flex items-center sm:justify-end space-x-2">
-                    {lastScan.oldQty !== lastScan.newQty && (
-                      <span className="text-base text-gray-400 font-medium line-through">
-                        {lastScan.oldQty}
-                      </span>
-                    )}
-                    <span className="text-3xl font-black text-gray-900">{lastScan.newQty}</span>
-                    <span className="text-xs font-bold text-gray-500">adet</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* DIRECT ACTION CONTROL BAR ON SCANNED ITEM */}
-              <div className="pt-3 border-t border-gray-200/80 bg-white/90 p-3 rounded-xl space-y-2">
-                <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                  Okunan Koli İçin Hızlı İşlemler:
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickCardAction('IN')}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition flex items-center space-x-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>+1 Stok Ekle</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleQuickCardAction('OUT')}
-                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs shadow-sm transition flex items-center space-x-1"
-                  >
-                    <span>-1 Stok Düş</span>
-                  </button>
-
-                  {/* Custom Qty Inline form */}
-                  <div className="flex items-center space-x-1 bg-gray-100 p-1 rounded-lg border border-gray-300">
-                    <input
-                      type="number"
-                      min="0"
-                      value={inlineQtyInput}
-                      onChange={(e) => setInlineQtyInput(e.target.value)}
-                      className="w-16 px-2 py-0.5 text-xs font-mono font-bold border border-gray-300 rounded focus:outline-none bg-white text-gray-900"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const val = parseInt(inlineQtyInput, 10);
-                        if (!isNaN(val)) {
-                          handleQuickCardAction('SET', Math.max(0, val));
-                        }
-                      }}
-                      className="px-2 py-0.5 bg-purple-700 hover:bg-purple-800 text-white text-[11px] font-bold rounded transition"
-                    >
-                      Miktar Yap
-                    </button>
-                  </div>
-
-                  {onOpenEditProduct && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenEditProduct(lastScan.product);
-                      }}
-                      className="px-3 py-1.5 bg-gray-900 hover:bg-gray-800 text-amber-400 font-bold rounded-lg text-xs transition flex items-center space-x-1 ml-auto"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Ürünü Düzenle</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Tam Takım Durumu (Set Analysis) */}
-              <div className="mt-3 bg-white/80 rounded-xl p-3 border border-gray-200">
-                <div className="flex items-center justify-between text-xs font-semibold text-gray-700">
-                  <span className="flex items-center gap-1.5">
-                    <PackageCheck className="w-4 h-4 text-amber-600" />
-                    <span>Sevk Edilebilir Tam Takım Sayısı:</span>
-                  </span>
-                  <span className="text-sm font-black text-amber-600">
-                    {lastScan.completeSets} TAKIM HAZIR
-                  </span>
-                </div>
-
-                {lastScan.missingPackages.length > 0 && (
-                  <div className="mt-2 text-xs text-amber-800 bg-amber-50 p-2 rounded border border-amber-200">
-                    <strong>Eksik Koliler (Bir sonraki tam set için):</strong>{' '}
-                    {lastScan.missingPackages
-                      .map((mp) => `Koli ${mp.koliIndex} (${mp.missingCount} adet eksik)`)
-                      .join(', ')}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Session Scan History List */}
-          {sessionScans.length > 0 && (
-            <div className="mt-4">
-              <div className="flex items-center justify-between text-xs font-semibold text-gray-500 mb-2">
-                <span>BU OTURUMDA TARANAN / İŞLENEN BARKODLAR ({sessionScans.length})</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSessionScans([]);
-                    setLastScan(null);
-                  }}
-                  className="text-amber-600 hover:text-amber-700 font-bold"
-                >
-                  Listeyi Temizle
-                </button>
-              </div>
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                {sessionScans.map((item, index) => (
-                  <div
-                    key={index}
-                    className="flex items-center justify-between p-2.5 rounded-lg bg-gray-50 border border-gray-200 text-xs hover:bg-gray-100/70 transition"
-                  >
-                    <div className="flex items-center space-x-2">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          item.actionType === 'IN'
-                            ? 'bg-emerald-500'
-                            : item.actionType === 'OUT'
-                            ? 'bg-rose-500'
-                            : item.actionType === 'SET'
-                            ? 'bg-purple-500'
-                            : 'bg-blue-500'
-                        }`}
-                      />
-                      <span className="font-bold text-gray-800">{item.product.name}</span>
-                      <span className="text-gray-500">
-                        ({item.pkg.name})
-                      </span>
-                    </div>
-                    <div className="flex items-center space-x-3">
-                      <span className="font-mono text-gray-500">{item.pkg.barcode}</span>
-                      <span className="font-bold text-gray-900">
-                        {item.oldQty} ➔ {item.newQty} adet
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-between items-center text-xs text-gray-500">
-          <span>
-            Tarama Modu:{' '}
-            <strong className="text-gray-700">
-              {scanMode === 'IN'
-                ? 'Stok Girişi (+1)'
-                : scanMode === 'OUT'
-                ? 'Stok Çıkışı (-1)'
-                : scanMode === 'SET'
-                ? 'Miktar Güncelle'
-                : 'Bilgi Sorgula'}
-            </strong>
-          </span>
-          <button
-            onClick={onClose}
-            className="px-4 py-2 bg-gray-800 hover:bg-gray-900 text-white font-semibold rounded-lg transition"
-          >
-            Tamam & Kapat
-          </button>
-        </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
