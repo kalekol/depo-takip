@@ -1,6 +1,6 @@
 {
-  "summary":  "Eksik koli kuralının (en az bir koli mevcut ve koliler dengesiz) tüm kart ve uyarılara uygulanması ile koli barkoduyla aramada yalnızca eşleşen kolinin gösterilmesi planı.",
-  "updatedAt":  "2026-12-29T19:47:18.465301612Z",
+  "summary":  "Menüden erişilen, ürünleri tek tek, çoklu, toplu veya ürün içine girerek koli bazlı silmeye imkân tanıyan; onay kutusu ve ikinci onay butonu ile güvenli silme yapan ve işlem geçmişine silme kaydı ekleyen tasarım planı.",
+  "updatedAt":  "2026-12-29T21:27:48.292366762Z",
   "requestFeedback":  true,
   "userFacing":  true
 }

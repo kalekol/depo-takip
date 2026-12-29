@@ -9,6 +9,7 @@ interface State {
   hasError: boolean;
   error: Error | null;
   errorInfo: ErrorInfo | null;
+  confirmReset: boolean;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -16,10 +17,11 @@ export class ErrorBoundary extends Component<Props, State> {
     hasError: false,
     error: null,
     errorInfo: null,
+    confirmReset: false,
   };
 
   public static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, error, errorInfo: null };
+    return { hasError: true, error, errorInfo: null, confirmReset: false };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
@@ -32,10 +34,12 @@ export class ErrorBoundary extends Component<Props, State> {
   };
 
   private handleResetCache = () => {
-    if (confirm('Yerel tarayıcı verileri temizlenecek. Devam etmek istiyor musunuz?')) {
-      localStorage.clear();
-      window.location.reload();
+    if (!this.state.confirmReset) {
+      this.setState({ confirmReset: true });
+      return;
     }
+    localStorage.clear();
+    window.location.reload();
   };
 
   public render() {
@@ -76,10 +80,18 @@ export class ErrorBoundary extends Component<Props, State> {
 
               <button
                 onClick={this.handleResetCache}
-                className="w-full sm:w-auto px-5 py-3 bg-gray-700 hover:bg-gray-600 text-gray-200 font-bold text-sm rounded-xl border border-gray-600 transition flex items-center justify-center space-x-2"
+                className={`w-full sm:w-auto px-5 py-3 font-bold text-sm rounded-xl border transition flex items-center justify-center space-x-2 ${
+                  this.state.confirmReset
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500'
+                    : 'bg-gray-700 hover:bg-gray-600 text-gray-200 border-gray-600'
+                }`}
               >
-                <Trash2 className="w-4 h-4 text-rose-400" />
-                <span>Önbelleği Sıfırla</span>
+                <Trash2 className="w-4 h-4" />
+                <span>
+                  {this.state.confirmReset
+                    ? 'Eminim, Verileri Temizle'
+                    : 'Önbelleği Sıfırla'}
+                </span>
               </button>
             </div>
           </div>

@@ -1,22 +1,18 @@
 import React from 'react';
 import { Product, PackageItem } from '../types';
-import { calculateCompleteSet } from '../lib/setCalculator';
+import { calculateCompleteSet, normalizeBarcode, SharedBarcodeInfo } from '../lib/setCalculator';
 import { SwipeablePackageRow } from './SwipeablePackageRow';
 import {
   AlertTriangle,
-  Barcode,
   Edit,
-  Plus,
-  Minus,
   CheckCircle2,
-  Sliders,
-  Layers,
   Package,
 } from 'lucide-react';
 
 interface ProductCardProps {
   product: Product;
   viewMode?: 'BOTH' | 'PRODUCT_ONLY' | 'PACKAGES_ONLY';
+  sharedBarcodeMap?: Map<string, SharedBarcodeInfo>;
   matchedKoliIds?: string[];
   isShowingAllPackages?: boolean;
   onToggleShowAllPackages?: () => void;
@@ -29,6 +25,7 @@ interface ProductCardProps {
 export const ProductCard: React.FC<ProductCardProps> = ({
   product,
   viewMode = 'BOTH',
+  sharedBarcodeMap,
   matchedKoliIds,
   isShowingAllPackages = false,
   onToggleShowAllPackages,
@@ -91,6 +88,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             const isMissing = setStatus.missingPackagesToReachMax.some(
               (m) => m.koliIndex === pkg.koliIndex
             );
+            const sharedInfo = sharedBarcodeMap?.get(normalizeBarcode(pkg.barcode));
 
             return (
               <SwipeablePackageRow
@@ -99,6 +97,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 pkg={pkg}
                 totalPackagesCount={product.packages.length}
                 isMissing={isMissing}
+                sharedCount={sharedInfo?.productCount}
+                sharedProductNames={sharedInfo?.productNames}
                 onQuickAdjust={onQuickAdjust}
               />
             );
@@ -279,6 +279,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           const isMissing = setStatus.missingPackagesToReachMax.some(
             (m) => m.koliIndex === pkg.koliIndex
           );
+          const sharedInfo = sharedBarcodeMap?.get(normalizeBarcode(pkg.barcode));
 
           return (
             <SwipeablePackageRow
@@ -287,6 +288,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               pkg={pkg}
               totalPackagesCount={product.packages.length}
               isMissing={isMissing}
+              sharedCount={sharedInfo?.productCount}
+              sharedProductNames={sharedInfo?.productNames}
               onQuickAdjust={onQuickAdjust}
             />
           );

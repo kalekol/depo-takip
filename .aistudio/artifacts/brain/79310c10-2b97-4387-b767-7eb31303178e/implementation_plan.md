@@ -1,68 +1,100 @@
-# Eksik Koli Kuralı ve Barkodla Tek Koli Arama Planı
+# Ürün ve Koli Silme Merkezi Planı
 
-Eksik koli hesabını verdiğiniz kurala göre (en az bir kolide stok varken kolilerin eksik/dengesiz olması, tamamı sıfır olan stoksuz ürünlerin hariç tutulması) hizalamak ve bir koli barkoduyla arama yapıldığında sadece eşleşen koliyi göstermek için hazırlanmıştır.
+Menüde **Yeni Ürün Ekle** seçeneğinin hemen altına **Ürün / Koli Sil** seçeneği eklenerek ürünlerin tek tek, çoklu seçimle, toplu olarak veya ürün içine girilip koli bazlı silinebilmesi sağlanacaktır. Tüm silme işlemleri onay kutusu ve ikinci onay butonuyla güvence altına alınacak, işlem geçmişi korunarak yapılan silmeler kayıt altına alınacaktır.
 
-## Kullanıcı Onayı ve Kesinleşen Kararlar
+## Kullanıcı Onaylı Kararlar
 
 > [!IMPORTANT]
-> Verdiğiniz yanıtlar doğrultusunda kapsam aşağıdaki şekilde kesinleştirilmiştir.
+> Aşağıdaki kararlar soru-cevap aşamasında onaylanmış olup uygulama sırasında birebir uygulanacaktır:
 
-- **Eksik koli dahil edilme kuralı**:
-  - Bir ürünün **en az bir kolisi stokta varsa** (`> 0`) **ve** koliler arasında eksik/dengesizlik varsa (örneğin 3 kolili üründe `2-2-0`, `1-0-0` ya da 2 kolili üründe `3-2`, `3-6`), ürün **Eksik Koliler** listesine alınır.
-  - **Tüm kolileri `0` olan** (hiç bulunmayan) ürünler **Eksik Koliler** listesine **alınmaz**.
-- **Özet kartı ve uyarı bandı tutarlılığı**: Ana ekrandaki **EKSİK KOLİLİ TAKIM** kartı, **Eksik Koliler** sekme sayısı ve **Depoda eksik koli var** uyarı bandı birebir aynı kurala göre sayılır.
-- **Koli barkoduyla arama**: Bir koli barkodu arandığında yalnızca o barkodla eşleşen koli gösterilir; yanında **Tüm Kolileri Gör** butonu ile istenirse ürünün diğer kolileri açılabilir.
+- **Silme Onayı**: Her silme işleminden önce (tekli, çoklu, tümü veya koli bazlı) bir **onay kutusu** işaretlenmeden aktif olmayan **ikinci onay butonu** gösterilecektir.
+- **Tüm Koliler Silinirse**: Bir ürünün içindeki tüm koliler seçilip silinirse, onay ekranında ürünün de kalıcı olarak silineceği açıkça belirtilecek ve kullanıcı onayıyla ürün kaydı kaldırılacaktır.
+- **İşlem Geçmişi**: Mevcut geçmiş kayıtları silinmeyecek; her silme işlemi için ürün/koli bilgisini içeren yeni bir silme kaydı geçmişe eklenecektir.
 
-## 1. Genel Bakış ve Temel Amaç
+## 1. Genel Bakış ve Amaç
 
-- **Ne Sağlar**:
-  - Hiç stoğu olmayan ürünler eksik koli uyarısını gereksiz kalabalıklaştırmaz; gerçekten yarım/dengesiz kalan takımlar öne çıkar.
-  - Eksik ürün kartında ürünün tüm kolileri alt alta listelenir; yalnızca eksik olan koli(ler) net şekilde **Eksik** olarak vurgulanırken diğer koli(ler) açıkça **Tamam** olarak işaretlenir.
-  - Belirli bir kolinin barkodunu aradığınızda ekran kalabalığı olmadan sadece o koliye odaklanırsınız; ihtiyaç duyduğunuzda tek tıkla ürünün tüm kolilerini görüntüleyebilirsiniz.
+- **Ne Yapar**: Kullanıcının mevcut envanteri tek bir merkezi ekrandan arayıp filtreleyerek **ürün bazlı** (tek tek, birkaçını seçerek, hepsini) veya **koli bazlı** (ilgili ürünün içine girip seçili kolileri) güvenle silmesini sağlar.
+- **Hedef Kullanıcı**: Depoda hatalı açılmış, üretimi durmuş veya artık kullanılmayan ürün ve koli kayıtlarını hızlı ve hatasız temizlemek isteyen depo yöneticileri.
+- **Temel Değer**: Yanlışlıkla veri kaybını önleyen iki aşamalı onay ve işlem geçmişi izlenebilirliği sunarken toplu temizlik işini saniyeler içinde tamamlatır.
 
 ## 2. Kullanıcı Deneyimi ve Görsel Tasarım
 
-### Temel Akışlar
+### Temel Kullanıcı Akışları
 
-- **Eksik Koliler Görünümü**:
-  - Örnek `3` kolili üründe Koli 1 (`2 adet`), Koli 2 (`2 adet`), Koli 3 (`0 adet`):
-    - Koli 1 ve Koli 2 → yeşil vurgu ile **Tamam**
-    - Koli 3 → kırmızı vurgu ile **Eksik (-2 eksik · Hedef: 2)**
-  - Örnek `2` kolili üründe Koli 1 (`3 adet`), Koli 2 (`6 adet`):
-    - Koli 1 → kırmızı vurgu ile **Eksik (-3 eksik · Hedef: 6)**
-    - Koli 2 → yeşil vurgu ile **Tamam**
-  - Örnek tamamı sıfır (`0-0-0`) ürün → **Eksik Koliler** listesinde ve uyarı sayısında **yer almaz**.
-- **Barkodla Tek Koli Arama**:
-  - Kullanıcı arama kutusuna bir kolinin barkodunu yazar veya okutur.
-  - Eğer arama bir ürün adına değil de belirli bir kolinin barkoduna uyuyorsa, ürün kartında (ve Koli Listesi tablosunda) **yalnızca eşleşen koli** gösterilir.
-  - Kartın üst kısmında **Eşleşen koli gösteriliyor** bilgisi ve **Tüm Kolileri Gör** butonu bulunur; butona tıklandığında diğer koliler açılır ve buton **Sadece Eşleşen Koli** olarak değişir.
-  - Arama bir ürün adına veya kategoriye göre yapıldığında her zamanki gibi tüm koliler görünür.
+1. **Menüden Giriş**: Üst çubuktaki **Menü** açılır listesinde **Yeni Ürün Ekle** seçeneğinin hemen altında kırmızı vurgulu **Ürün / Koli Sil** seçeneği yer alır.
+2. **Ürün Listesi Modu (Varsayılan)**:
+   - Arama kutusu ve kategori filtresiyle silinecek ürünler hızla bulunur.
+   - Her ürün satırında seçim kutusu, ürün adı, kategori, koli sayısı, toplam stok adedi ve sağda iki net düğme bulunur: **Kolileri Gör** (ürünün içine girer) ve **Sil** (tekil ürün silme onayını açar).
+   - Üst/alt eylem çubuğunda **Tümünü Seç / Seçimi Kaldır**, **Seçilileri Sil (N)** ve **Tüm Ürünleri Sil** seçenekleri sunulur.
+3. **Koli Bazlı Silme Modu (Ürünün İçine Girme)**:
+   - Bir ürünün **Kolileri Gör** düğmesine dokunulduğunda geri dönülebilir koli listesi açılır.
+   - Her kolide seçim kutusu, sıra numarası, koli adı, barkod, ortak parça rozeti (varsa), mevcut adet ve tekil **Sil** düğmesi yer alır.
+   - Seçilen koliler **Seçili Kolileri Sil (N)** ile veya tek tek silinir. Ürünün tüm kolileri seçilirse uyarı bandı ürünün kendisinin de silineceğini önceden bildirir.
+   - Bir veya birkaç koli silinip ürün ayakta kaldığında kalan kolilerin sıra numaraları ve varsayılan `Koli X/Y` isimleri otomatik güncellenir; özel koli isimleri korunur.
+4. **İki Aşamalı Güvenli Onay Ekranı**:
+   - Silme kapsamı (ör. "2 ürün (toplam 5 koli)", "Tüm ürünler (14 ürün)" veya "Alesta Dolap ürününün 2 kolisi") ve etkilenecek isimler özetlenir.
+   - Kullanıcı **Ortak barkodlu koli** siliyorsa diğer ürünlerin etkilenmeyeceği bilgisi not olarak gösterilir.
+   - **"Bu silme işleminin geri alınamayacağını ve onayladığımı kabul ediyorum"** onay kutusu işaretlenmeden **Kalıcı Olarak Sil** düğmesi pasiftir.
+   - **Vazgeç** düğmesi hiçbir veriyi değiştirmeden bir önceki görünüme döndürür; **Kalıcı Olarak Sil** işlemi atomik olarak uygular ve işlem sonunda kısa bir başarı bildirimi gösterir.
 
-### Görsel Düzen ve Tema
+### Görsel Kimlik
 
-- Mevcut açık zemin, net kontrastlı renk dili korunur (`rose` = sadece eksik koli, `emerald` = tamam/dengeli koli, `amber` = arama ve vurgu aksiyonları).
-- Ürün başlığı, koli sırası (`1/3`, `2/3`, `3/3`), adetler ve barkodlar `tabular-nums` / monospaced hizayla gösterilir.
+- Mevcut depo teması korunur: koyu gri modal başlığı, beyaz yüzeyler, ince gri kenarlıklar ve yıkıcı işlemler için yüksek kontrastlı gül kırmızısı (`rose-600/700`) vurguları.
+- Mobil cihazlarda en az 44px dokunma yüksekliği, tek elle kolay seçim ve taşmayan dikey kaydırma düzeni kullanılır.
+- `window.alert` veya `window.confirm` kesinlikle kullanılmaz; tüm onay ve bildirimler pencere içinde gösterilir.
 
-## 3. Teknik Mimari ve Veri Akışı *(Referans)*
+## 3. Ürün Kararları ve Gerekçeler
+
+- **Tek Merkezde Hem Ürün Hem Koli Silme**
+  - *Seçilen Yaklaşım*: Ayrı ayrı ekranlar yerine tek bir silme penceresinde **Ürün Listesi ↔ Ürün İçi Koli Listesi** geçişi.
+  - *Neden*: Kullanıcı ister tek/çoklu/toplu ürün silsin, ister bir ürünün içine girip tek bir koliyi silsin, aynı arama ve onay deneyimiyle kaybolmadan işlem yapar.
+  - *Elenen Alternatif*: Sadece ürün düzenleme ekranına yönlendirmek (çoklu ve hızlı koli silme akışını yavaşlatacağı için elendi).
+- **Onay Kutusu + İkinci Onay Butonu**
+  - *Seçilen Yaklaşım*: Her silme tipinde özet listesi, zorunlu onay kutusu ve ardından aktifleşen silme düğmesi.
+  - *Neden*: Kullanıcı tarafından seçildi; mobilde yanlışlıkla çift dokunma kaynaklı veri kaybını güçlü şekilde engeller.
+- **Atomik Durum Güncelleme ve Geçmiş Kaydı**
+  - *Seçilen Yaklaşım*: Ürün/koli silme ve geçmiş kayıtları tek seferde yerel depolama ve bulut veritabanına yazılır; silinen ürün diğer açık seçimlerde varsa otomatik temizlenir.
+  - *Neden*: Kısmi senkronizasyon hatalarını ve silinmiş ürüne bağlı eski arayüz durumlarını ortadan kaldırır.
+
+## 4. Teknik Mimari ve Veri Akışı
 
 ```text
-┌─────────────────────────────────────────────────────────────────┐
-│                    Hesaplama ve Arama Katmanı                   │
-│                                                                 │
-│  Ürünler ──► Eksik Koli Kuralı (maxQty > 0 && eksik > 0)       │
-│               ├──► EKSİK KOLİLİ TAKIM Kartı Sayısı              │
-│               ├──► Uyarı Bandı ve Sekme Sayacı                  │
-│               └──► Eksik Koliler Listesi (Tamam / Eksik Ayrı)   │
-│                                                                 │
-│  Arama   ──► Barkod Eşleşme Tespiti                             │
-│               ├──► Eşleşen Koli Barkodu Var ──► Sadece O Koli   │
-│               │     └──► "Tüm Kolileri Gör" ile genişlet        │
-│               └──► Ürün Adı / Kategori Arama ──► Tüm Koliler    │
-└─────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│                      Üst Menü (Navbar)                   │
+│   [ Yeni Ürün Ekle ]  [ Ürün / Koli Sil ]  ...           │
+└───────────────────────────┬──────────────────────────────┘
+                            │ açar
+                            ▼
+┌──────────────────────────────────────────────────────────┐
+│                Ürün & Koli Silme Penceresi               │
+│  ┌────────────────────────────────────────────────────┐  │
+│  │ Mod: Ürün Listesi   ↔   Ürün İçi Koli Listesi      │  │
+│  │  • Arama & kategori filtresi                       │  │
+│  │  • Tekil / Çoklu / Tümü seçim durumu               │  │
+│  │  • Ortak barkod bilgilendirme rozetleri            │  │
+│  └────────────────────────┬───────────────────────────┘  │
+│                           │ silme talebi                 │
+│                           ▼                              │
+│  ┌────────────────────────────────────────────────────┐  │
+│  │ İki Aşamalı Onay Paneli                            │  │
+│  │  • Kapsam özeti & etkilenen öğe listesi            │  │
+│  │  • [ ] Zorunlu onay kutusu                         │  │
+│  │  • [ Vazgeç ]  [ Kalıcı Olarak Sil ]               │  │
+│  └────────────────────────┬───────────────────────────┘  │
+└───────────────────────────┼──────────────────────────────┘
+                            │ atomik silme + geçmiş kaydı
+                            ▼
+┌──────────────────────────────────────────────────────────┐
+│   Ana Uygulama Durumu  →  Yerel Depolama + Firestore     │
+│   (Kalan kolileri yeniden numaralandır, seçili eski      │
+│    ürün referanslarını temizle, silme loglarını ekle)    │
+└──────────────────────────────────────────────────────────┘
 ```
 
-### Etkileşim ve Durum Eşleşmesi
+### Durum ve Etkileşim Eşlemesi
 
-- **Eksik Koli Kuralı**: `missingPackagesToReachMax.length > 0` koşulu tek başına `maxQty > 0` ve dengesiz stok durumunu yakalar (`0-0-0` otomatik dışarıda kalır). Bu kural depo istatistikleri, arama durumu filtresi, uyarı bandı, sekme sayacı ve Eksik Koliler bölümünün tamamında ortak uygulanır.
-- **Barkod Filtreleme Durumu**: Arama metni yalnızca bir kolinin barkoduyla eşleştiğinde (ve ürün adında birebir geçmiyorsa) o ürün için eşleşen koli kimlikleri listeye aktarılır. Kullanıcı **Tüm Kolileri Gör** dediğinde ilgili ürün kartı veya tablo satırı o ürünün tüm kolilerini gösterir; arama metni değiştiğinde seçim sıfırlanır.
-- **Mevcut Özelliklerin Korunması**: `Sevke Hazır Ürünler` ekranı, sade üst menü, yalnızca arama yazıldığında sonuç gösterimi ve tam ekran mobil barkod kamerası aynen korunur.
+- **Silme İşlem Hedefi (`PendingDeleteTarget`)**: Onay ekranına geçildiğinde silinecek hedef türü (`SINGLE_PRODUCT`, `MULTI_PRODUCTS`, `ALL_PRODUCTS`, `PACKAGES`) ve ilgili ürün/koli kimlikleri tutulur.
+- **Kalan Koli Sıralama**: Koli bazlı silmede ürünün bazı kolileri kalırsa sıra numaraları (`1..N`) ve varsayılan `Koli X/Y` adları yeniden düzenlenir; özel adlar korunur.
+- **Tüm Kolilerin Silinmesi**: Seçilen koli sayısı ürünün toplam koli sayısına eşitse işlem otomatik olarak ilgili ürünün tamamen silinmesine dönüşür ve onay panelinde açıkça belirtilir.
+- **Geçmiş Kayıtları**: Her silinen ürün veya koli için `SET_ADJUST` tipinde, yeni stoğu `0` olan ve nedeni `"Ürün Silindi"` / `"Toplu Silme"` / `"Koli Silindi"` şeklinde açıklanan kayıtlar mevcut geçmiş listesinin başına eklenir (eski geçmiş korunur).
+- **Ortak Barkod Güvenliği**: Bir kolinin silinmesi yalnızca o ürünün ilgili kolisini etkiler; aynı barkodu kullanan diğer ürünlere dokunulmaz.

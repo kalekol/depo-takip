@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Product, PackageItem } from '../types';
 import JsBarcode from 'jsbarcode';
-import { X, Printer, Tag, Layers, CheckCircle2 } from 'lucide-react';
+import { X, Printer, Tag, Layers } from 'lucide-react';
 
 interface BarcodePrintModalProps {
   isOpen: boolean;
@@ -62,12 +62,12 @@ export const BarcodePrintModal: React.FC<BarcodePrintModalProps> = ({
   useEffect(() => {
     if (!isOpen || packagesToPrint.length === 0) return;
 
-    packagesToPrint.forEach((_, idx) => {
+    packagesToPrint.forEach((item, idx) => {
       const svgElem = document.getElementById(`barcode-svg-${idx}`);
-      const pkgObj = packagesToPrint[idx]?.pkg;
-      if (svgElem && pkgObj) {
+      const cleanBarcode = (item.pkg.barcode || '').trim();
+      if (svgElem && cleanBarcode) {
         try {
-          JsBarcode(svgElem, pkgObj.barcode, {
+          JsBarcode(svgElem, cleanBarcode, {
             format: 'CODE128',
             width: labelSize === 'THERMAL_100x60' ? 2 : 1.6,
             height: labelSize === 'THERMAL_100x60' ? 52 : 40,
@@ -78,11 +78,11 @@ export const BarcodePrintModal: React.FC<BarcodePrintModalProps> = ({
             lineColor: '#111827',
           });
         } catch (e) {
-          console.warn('JsBarcode render error for:', pkgObj.barcode, e);
+          console.warn('JsBarcode render error for:', cleanBarcode, e);
         }
       }
     });
-  }, [isOpen, targetProductId, targetPackageId, printCopies, labelSize]);
+  }, [isOpen, targetProductId, targetPackageId, printCopies, labelSize, products]);
 
   if (!isOpen) return null;
 
@@ -183,7 +183,9 @@ export const BarcodePrintModal: React.FC<BarcodePrintModalProps> = ({
               min="1"
               max="20"
               value={printCopies}
-              onChange={(e) => setPrintCopies(Math.max(1, parseInt(e.target.value) || 1))}
+              onChange={(e) =>
+                setPrintCopies(Math.min(20, Math.max(1, parseInt(e.target.value, 10) || 1)))
+              }
               className="w-full text-sm rounded-lg border border-gray-300 bg-white px-3 py-2 shadow-sm focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
             />
           </div>
@@ -225,7 +227,7 @@ export const BarcodePrintModal: React.FC<BarcodePrintModalProps> = ({
                 <div className="flex items-start justify-between border-b border-gray-200 pb-2 mb-2">
                   <div>
                     <div className="text-[11px] font-mono font-bold text-gray-500 tracking-wider">
-                      {item.product.sku} • {item.product.category}
+                      {[item.product.sku, item.product.category].filter(Boolean).join(' • ')}
                     </div>
                     <div className="font-bold text-gray-900 text-sm leading-tight line-clamp-1">
                       {item.product.name}
@@ -248,12 +250,18 @@ export const BarcodePrintModal: React.FC<BarcodePrintModalProps> = ({
 
                 {/* Barcode SVG */}
                 <div className="flex flex-col items-center justify-center my-2 bg-white py-1">
-                  <svg id={`barcode-svg-${idx}`} className="w-full max-h-16" />
+                  {(item.pkg.barcode || '').trim() ? (
+                    <svg id={`barcode-svg-${idx}`} className="w-full max-h-16" />
+                  ) : (
+                    <div className="w-full py-3 px-2 text-center border border-dashed border-gray-300 rounded-lg text-[11px] font-mono text-gray-400">
+                      Barkod tanımlanmamış
+                    </div>
+                  )}
                 </div>
 
                 {/* Footer Info */}
                 <div className="flex items-center justify-between text-[11px] text-gray-500 border-t border-gray-200 pt-2 font-mono">
-                  <div>Depo: {item.product.location}</div>
+                  <div>{item.product.location ? `Depo: ${item.product.location}` : item.product.category}</div>
                   <div>ID: #{item.pkg.koliIndex} / {item.product.packages.length}</div>
                 </div>
               </div>

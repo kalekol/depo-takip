@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Product, PackageItem, CategoryItem } from '../types';
-import { Plus, Trash2, Box, Sparkles, X, FolderPlus } from 'lucide-react';
+import { Plus, Trash2, Box, Sparkles, X, FolderPlus, Link2 } from 'lucide-react';
 import { loadCategoriesFromStorage, saveCategoriesToStorage } from '../lib/storage';
+import { buildSharedBarcodeMap, normalizeBarcode } from '../lib/setCalculator';
 
 interface AddProductModalProps {
   isOpen: boolean;
@@ -10,6 +11,7 @@ interface AddProductModalProps {
   onDelete?: (product: Product) => void;
   editingProduct?: Product | null;
   initialBarcode?: string | null;
+  existingProducts?: Product[];
 }
 
 export const AddProductModal: React.FC<AddProductModalProps> = ({
@@ -19,6 +21,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   onDelete,
   editingProduct,
   initialBarcode,
+  existingProducts = [],
 }) => {
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
@@ -80,6 +83,13 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       ]);
     }
   }, [editingProduct, isOpen, initialBarcode]);
+
+  const otherSharedMap = useMemo(() => {
+    const others = editingProduct
+      ? existingProducts.filter((p) => p.id !== editingProduct.id)
+      : existingProducts;
+    return buildSharedBarcodeMap(others);
+  }, [existingProducts, editingProduct]);
 
   if (!isOpen) return null;
 
@@ -369,6 +379,19 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                         placeholder="Barkod / Takip No (Opsiyonel)"
                         className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-xs font-mono text-gray-800"
                       />
+                      {(() => {
+                        const sharedInfo = otherSharedMap.get(normalizeBarcode(pkg.barcode));
+                        if (!sharedInfo) return null;
+                        return (
+                          <div className="mt-1 flex items-start gap-1 text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-1 leading-snug">
+                            <Link2 className="w-3 h-3 shrink-0 mt-0.5" />
+                            <span>
+                              Ortak barkod: {sharedInfo.productNames.join(', ')} ile aynı (okuturken
+                              hangi ürün olduğu sorulur)
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div>

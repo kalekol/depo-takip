@@ -1,12 +1,14 @@
 import React, { useState, useRef } from 'react';
 import { Product, PackageItem } from '../types';
-import { Plus, Minus, Barcode } from 'lucide-react';
+import { Plus, Minus, Barcode, Link2 } from 'lucide-react';
 
 interface SwipeablePackageRowProps {
   product: Product;
   pkg: PackageItem;
   totalPackagesCount: number;
   isMissing: boolean;
+  sharedCount?: number;
+  sharedProductNames?: string[];
   onQuickAdjust: (product: Product, pkg: PackageItem, change: number) => void;
 }
 
@@ -15,6 +17,8 @@ export const SwipeablePackageRow: React.FC<SwipeablePackageRowProps> = ({
   pkg,
   totalPackagesCount,
   isMissing,
+  sharedCount = 1,
+  sharedProductNames,
   onQuickAdjust,
 }) => {
   const [translateX, setTranslateX] = useState(0);
@@ -163,6 +167,15 @@ export const SwipeablePackageRow: React.FC<SwipeablePackageRowProps> = ({
             {isMissing && (
               <span className="text-[10px] font-bold text-rose-600 bg-rose-100/80 px-1.5 py-0.5 rounded flex-shrink-0">
                 Eksik
+              </span>
+            )}
+            {sharedCount > 1 && (
+              <span
+                className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded flex-shrink-0"
+                title={`Ortak parça (${sharedProductNames?.join(', ') || `${sharedCount} ürün`})`}
+              >
+                <Link2 className="w-2.5 h-2.5" />
+                <span>Ortak · {sharedCount}</span>
               </span>
             )}
           </div>

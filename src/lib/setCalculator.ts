@@ -67,15 +67,66 @@ export function calculateCompleteSet(product: Product): CompleteSetStatus {
   };
 }
 
+export interface SharedBarcodeInfo {
+  normalizedBarcode: string;
+  barcode: string;
+  productIds: string[];
+  productNames: string[];
+  productCount: number;
+  quantity: number;
+}
+
+export function normalizeBarcode(barcode?: string | null): string {
+  return (barcode || '').trim().toLowerCase();
+}
+
+/**
+ * Builds a map of all non-empty barcodes across products to detect shared/common parts.
+ */
+export function buildSharedBarcodeMap(products: Product[]): Map<string, SharedBarcodeInfo> {
+  const map = new Map<string, SharedBarcodeInfo>();
+
+  for (const prod of products) {
+    for (const pkg of prod.packages) {
+      const norm = normalizeBarcode(pkg.barcode);
+      if (!norm) continue;
+
+      const existing = map.get(norm);
+      if (!existing) {
+        map.set(norm, {
+          normalizedBarcode: norm,
+          barcode: pkg.barcode.trim(),
+          productIds: [prod.id],
+          productNames: [prod.name],
+          productCount: 1,
+          quantity: pkg.quantity,
+        });
+      } else {
+        if (!existing.productIds.includes(prod.id)) {
+          existing.productIds.push(prod.id);
+          existing.productNames.push(prod.name);
+          existing.productCount = existing.productIds.length;
+        }
+        if (pkg.quantity > existing.quantity) {
+          existing.quantity = pkg.quantity;
+        }
+      }
+    }
+  }
+
+  return map;
+}
+
 /**
  * Global Warehouse Stats summary
+ * Sums each product's own package stock independently.
  */
 export function calculateWarehouseStats(products: Product[]) {
   let totalProducts = products.length;
   let totalKoliTypes = 0;
   let totalPhysicalKoliCount = 0;
   let totalCompleteSets = 0;
-  let incompleteProductsCount = 0; // Products where some packages are missing compared to maxQty or 0 sets
+  let incompleteProductsCount = 0;
 
   for (const prod of products) {
     totalKoliTypes += prod.packages.length;

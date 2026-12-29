@@ -11,12 +11,14 @@ import {
   Share,
   Menu,
   Tag,
+  Trash2,
 } from 'lucide-react';
 import { usePWAInstall } from '../lib/usePWAInstall';
 
 interface NavbarProps {
   onOpenCategoryManager: () => void;
   onOpenAddProduct: () => void;
+  onOpenDeleteManager?: () => void;
   onOpenHistory: () => void;
   onExportCSV: () => void;
   onOpenPrintLabels: () => void;
@@ -26,6 +28,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   onOpenCategoryManager,
   onOpenAddProduct,
+  onOpenDeleteManager,
   onOpenHistory,
   onExportCSV,
   onOpenPrintLabels,
@@ -120,6 +123,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <span>Yeni Ürün Ekle</span>
                     </button>
 
+                    {onOpenDeleteManager && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => runAndClose(onOpenDeleteManager)}
+                        className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-3 transition"
+                      >
+                        <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span>Ürün / Koli Sil</span>
+                      </button>
+                    )}
+
                     {onOpenExcelImport && (
                       <button
                         type="button"
@@ -171,7 +186,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-medium text-gray-800 hover:bg-gray-100 flex items-center gap-3 transition"
                     >
                       <Download className="w-4 h-4 text-gray-600 shrink-0" />
-                      <span>Dışa Aktar (CSV)</span>
+                      <span>Excel / Rapor İndir</span>
                     </button>
                   </div>
 

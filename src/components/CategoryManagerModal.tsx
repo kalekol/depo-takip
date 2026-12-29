@@ -18,11 +18,14 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   const [newCatName, setNewCatName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       const loaded = loadCategoriesFromStorage();
       setCategories(loaded);
+      setErrorMessage(null);
+      setEditingId(null);
     }
   }, [isOpen]);
 
@@ -30,12 +33,13 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
   const handleAddCategory = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCatName.trim()) return;
     const trimmed = newCatName.trim();
+    if (!trimmed) return;
     if (categories.some((c) => c.name.toLowerCase() === trimmed.toLowerCase())) {
-      alert('Bu kategori adı zaten mevcut!');
+      setErrorMessage('Bu kategori adı zaten mevcut.');
       return;
     }
+    setErrorMessage(null);
     const newCat: CategoryItem = {
       id: 'cat-' + Date.now(),
       name: trimmed,
@@ -48,14 +52,25 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   };
 
   const handleStartEdit = (cat: CategoryItem) => {
+    setErrorMessage(null);
     setEditingId(cat.id);
     setEditingName(cat.name);
   };
 
   const handleSaveEdit = (id: string) => {
-    if (!editingName.trim()) return;
+    const trimmed = editingName.trim();
+    if (!trimmed) return;
+    if (
+      categories.some(
+        (c) => c.id !== id && c.name.toLowerCase() === trimmed.toLowerCase()
+      )
+    ) {
+      setErrorMessage('Bu kategori adı başka bir kayıtta zaten mevcut.');
+      return;
+    }
+    setErrorMessage(null);
     const updated = categories.map((c) =>
-      c.id === id ? { ...c, name: editingName.trim() } : c
+      c.id === id ? { ...c, name: trimmed } : c
     );
     setCategories(updated);
     saveCategoriesToStorage(updated);
@@ -65,9 +80,10 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
   const handleDeleteCategory = (id: string) => {
     if (categories.length <= 1) {
-      alert('En az bir kategori bulunmalıdır!');
+      setErrorMessage('En az bir kategori bulunmalıdır.');
       return;
     }
+    setErrorMessage(null);
     const updated = categories.filter((c) => c.id !== id);
     setCategories(updated);
     saveCategoriesToStorage(updated);
@@ -117,6 +133,12 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
               <span>Ekle</span>
             </button>
           </form>
+
+          {errorMessage && (
+            <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-700">
+              {errorMessage}
+            </div>
+          )}
 
           {/* Categories List */}
           <div className="space-y-2 pt-2">

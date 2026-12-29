@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { StockLogItem } from '../types';
-import { X, History, Camera, Keyboard, User, ArrowDownRight, ArrowUpRight, Search, Download } from 'lucide-react';
+import { X, History, Camera, Keyboard, User, ArrowDownRight, ArrowUpRight, Minus, Search, Download } from 'lucide-react';
 
 interface StockHistoryModalProps {
   isOpen: boolean;
@@ -17,19 +17,26 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL'>('ALL');
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+
+  const filteredLogs = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return logs.filter((log) => {
+      const matchesSearch =
+        query === '' ||
+        log.productName.toLowerCase().includes(query) ||
+        log.koliName.toLowerCase().includes(query) ||
+        (log.koliBarcode || '').toLowerCase().includes(query) ||
+        log.reason.toLowerCase().includes(query);
+
+      const matchesSource = sourceFilter === 'ALL' || log.source === sourceFilter;
+      return matchesSearch && matchesSource;
+    });
+  }, [logs, searchTerm, sourceFilter]);
 
   if (!isOpen) return null;
 
-  const filteredLogs = logs.filter((log) => {
-    const matchesSearch =
-      log.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.koliName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.koliBarcode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      log.reason.toLowerCase().includes(searchTerm.toLowerCase());
-
-    const matchesSource = sourceFilter === 'ALL' || log.source === sourceFilter;
-    return matchesSearch && matchesSource;
-  });
+  const esc = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
 
   const exportLogsToCSV = () => {
     const headers = [
@@ -45,18 +52,18 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
       'Açıklama / Seviye',
     ];
     const rows = [
-      headers,
+      headers.map(esc),
       ...filteredLogs.map((item) => [
-        `"${new Date(item.timestamp).toLocaleString('tr-TR')}"`,
-        `"${item.productName.replace(/"/g, '""')}"`,
-        `"${item.koliName.replace(/"/g, '""')}"`,
-        `"${item.koliBarcode}"`,
-        `"${item.action}"`,
+        esc(new Date(item.timestamp).toLocaleString('tr-TR')),
+        esc(item.productName),
+        esc(item.koliName),
+        esc(item.koliBarcode),
+        esc(item.action),
         item.quantityChange.toString(),
         item.previousQty.toString(),
         item.newQty.toString(),
-        `"${item.source}"`,
-        `"${item.reason.replace(/"/g, '""')}"`,
+        esc(item.source),
+        esc(item.reason),
       ]),
     ];
     const csvContent = rows.map((e) => e.join(';')).join('\n');
@@ -68,6 +75,7 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -185,8 +193,10 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
                     >
                       {item.quantityChange > 0 ? (
                         <ArrowUpRight className="w-4 h-4" />
-                      ) : (
+                      ) : item.quantityChange < 0 ? (
                         <ArrowDownRight className="w-4 h-4" />
+                      ) : (
+                        <Minus className="w-3.5 h-3.5 text-gray-400" />
                       )}
                       <span>
                         {item.quantityChange > 0 ? `+${item.quantityChange}` : item.quantityChange}
@@ -203,25 +213,49 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 bg-gray-50 border-t border-gray-200 flex justify-between items-center text-xs text-gray-500">
+        <div className="px-4 sm:px-6 py-3 bg-gray-50 border-t border-gray-200 flex flex-col sm:flex-row justify-between items-center gap-2 text-xs text-gray-500">
           <span>Toplam {filteredLogs.length} adet işlem listeleniyor</span>
-          <div className="flex space-x-3">
-            <button
-              onClick={() => {
-                if (window.confirm('Tüm geçmiş kayıtları silmek istediğinize emin misiniz?')) {
-                  onClearHistory();
-                }
-              }}
-              className="text-rose-600 hover:text-rose-700 font-semibold"
-            >
-              Geçmişi Temizle
-            </button>
-            <button
-              onClick={onClose}
-              className="px-4 py-1.5 bg-gray-800 hover:bg-gray-900 text-white font-medium rounded-lg"
-            >
-              Kapat
-            </button>
+          <div className="flex items-center gap-2">
+            {showClearConfirm ? (
+              <>
+                <span className="text-rose-700 font-semibold">Tüm geçmiş silinsin mi?</span>
+                <button
+                  type="button"
+                  onClick={() => setShowClearConfirm(false)}
+                  className="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearHistory();
+                    setShowClearConfirm(false);
+                  }}
+                  className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg"
+                >
+                  Evet, Sil
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowClearConfirm(true)}
+                  disabled={logs.length === 0}
+                  className="text-rose-600 hover:text-rose-700 disabled:opacity-40 font-semibold"
+                >
+                  Geçmişi Temizle
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-1.5 bg-gray-800 hover:bg-gray-900 text-white font-medium rounded-lg"
+                >
+                  Kapat
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

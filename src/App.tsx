@@ -5,10 +5,14 @@ import {
   saveProductsToStorage,
   loadLogsFromStorage,
   saveLogsToStorage,
-  exportToCSV,
   loadCategoriesFromStorage,
 } from './lib/storage';
-import { calculateCompleteSet, calculateWarehouseStats } from './lib/setCalculator';
+import {
+  calculateCompleteSet,
+  calculateWarehouseStats,
+  buildSharedBarcodeMap,
+  normalizeBarcode,
+} from './lib/setCalculator';
 import { Navbar } from './components/Navbar';
 import { ProductCard } from './components/ProductCard';
 import { QuickScanModal } from './components/QuickScanModal';
@@ -19,6 +23,7 @@ import { StockHistoryModal } from './components/StockHistoryModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { ExportModal } from './components/ExportModal';
 import { ExcelImportModal } from './components/ExcelImportModal';
+import { DeleteManagerModal } from './components/DeleteManagerModal';
 import { syncToFirebase, stokDokumanRef } from './lib/firebase';
 import { onSnapshot } from 'firebase/firestore';
 import {
@@ -37,6 +42,7 @@ import {
   ArrowRight,
   ArrowLeft,
   X,
+  Link2,
 } from 'lucide-react';
 
 export default function App() {
@@ -76,6 +82,7 @@ export default function App() {
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [isExcelImportOpen, setIsExcelImportOpen] = useState<boolean>(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
   const [storedCategories, setStoredCategories] = useState(() => loadCategoriesFromStorage());
 
   // Selected items for Modals
@@ -205,17 +212,17 @@ export default function App() {
       return { updatedProduct: liveProduct, logItem: null };
     }
 
+    const nowIso = new Date().toISOString();
     const updatedPackages = liveProduct.packages.map((p) =>
       p.koliId === livePkg.koliId ? { ...p, quantity: newQty } : p
     );
-
     const updatedProduct: Product = {
       ...liveProduct,
       packages: updatedPackages,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     };
-
     const nextProducts = currentProducts.map((p) => (p.id === liveProduct.id ? updatedProduct : p));
+
     const logItem = createLogItem(
       updatedProduct,
       livePkg,
@@ -230,6 +237,157 @@ export default function App() {
     persistProductsAndLogs(nextProducts, nextLogs);
 
     return { updatedProduct, logItem };
+  };
+
+  // Atomically revert a mistaken scan and apply the same action to another shared-barcode product
+  const handleReassignSharedScan = (
+    fromProductId: string,
+    fromKoliId: string,
+    revertToQty: number,
+    toProductId: string,
+    toKoliId: string,
+    actionType: ScanActionType,
+    source: 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL',
+    targetQty?: number
+  ): { updatedTargetProduct: Product; targetOldQty: number; targetNewQty: number } | null => {
+    const currentProducts = productsRef.current;
+    const fromProd = currentProducts.find((p) => p.id === fromProductId);
+    const toProd = currentProducts.find((p) => p.id === toProductId);
+    if (!fromProd || !toProd) return null;
+
+    const fromPkg = fromProd.packages.find((p) => p.koliId === fromKoliId);
+    const toPkg = toProd.packages.find((p) => p.koliId === toKoliId);
+    if (!fromPkg || !toPkg) return null;
+
+    // Selecting the exact same product & box requires no change
+    if (fromProductId === toProductId && fromKoliId === toKoliId) {
+      return {
+        updatedTargetProduct: toProd,
+        targetOldQty: toPkg.quantity,
+        targetNewQty: toPkg.quantity,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const fromPrevQty = fromPkg.quantity;
+    const safeRevertQty = Math.max(0, Math.floor(revertToQty));
+    const fromRevertDelta = safeRevertQty - fromPrevQty;
+
+    const toOldQty = toPkg.quantity;
+    let toNewQty = toOldQty;
+    if (actionType === 'IN') {
+      toNewQty = toOldQty + 1;
+    } else if (actionType === 'OUT') {
+      toNewQty = Math.max(0, toOldQty - 1);
+    } else if (actionType === 'SET' && typeof targetQty === 'number' && !Number.isNaN(targetQty)) {
+      toNewQty = Math.max(0, Math.floor(targetQty));
+    }
+    const toDelta = toNewQty - toOldQty;
+
+    const nextProducts = currentProducts.map((p) => {
+      if (p.id === fromProductId) {
+        return {
+          ...p,
+          packages: p.packages.map((pkg) =>
+            pkg.koliId === fromKoliId ? { ...pkg, quantity: safeRevertQty } : pkg
+          ),
+          updatedAt: nowIso,
+        };
+      }
+      if (p.id === toProductId) {
+        return {
+          ...p,
+          packages: p.packages.map((pkg) =>
+            pkg.koliId === toKoliId ? { ...pkg, quantity: toNewQty } : pkg
+          ),
+          updatedAt: nowIso,
+        };
+      }
+      return p;
+    });
+
+    const updatedFromProd = nextProducts.find((p) => p.id === fromProductId) || fromProd;
+    const updatedToProd = nextProducts.find((p) => p.id === toProductId) || toProd;
+
+    const newLogs: StockLogItem[] = [];
+    if (fromRevertDelta !== 0) {
+      newLogs.push(
+        createLogItem(
+          updatedFromProd,
+          fromPkg,
+          'SET_ADJUST',
+          fromRevertDelta,
+          fromPrevQty,
+          safeRevertQty,
+          `Ortak Parça Düzeltmesi (Geri Alındı → ${toProd.name})`,
+          source
+        )
+      );
+    }
+    if (toDelta !== 0) {
+      newLogs.push(
+        createLogItem(
+          updatedToProd,
+          toPkg,
+          toDelta > 0 ? 'IN' : 'OUT',
+          toDelta,
+          toOldQty,
+          toNewQty,
+          `Ortak Parça Düzeltmesi (${fromProd.name} → ${toProd.name})`,
+          source
+        )
+      );
+    }
+
+    const nextLogs = newLogs.length > 0 ? [...newLogs, ...logsRef.current].slice(0, 200) : logsRef.current;
+    persistProductsAndLogs(nextProducts, nextLogs);
+
+    return {
+      updatedTargetProduct: updatedToProd,
+      targetOldQty: toOldQty,
+      targetNewQty: toNewQty,
+    };
+  };
+
+  // Atomically revert a single mistaken scan back to its previous quantity
+  const handleUndoScan = (
+    productId: string,
+    koliId: string,
+    restoreQty: number
+  ): { updatedProduct: Product; restoredQty: number } | null => {
+    const currentProducts = productsRef.current;
+    const liveProduct = currentProducts.find((p) => p.id === productId);
+    if (!liveProduct) return null;
+    const livePkg = liveProduct.packages.find((p) => p.koliId === koliId);
+    if (!livePkg) return null;
+
+    const prevQty = livePkg.quantity;
+    const safeRestore = Math.max(0, Math.floor(restoreQty));
+    const delta = safeRestore - prevQty;
+    if (delta === 0) return { updatedProduct: liveProduct, restoredQty: safeRestore };
+
+    const updatedProduct: Product = {
+      ...liveProduct,
+      packages: liveProduct.packages.map((p) =>
+        p.koliId === koliId ? { ...p, quantity: safeRestore } : p
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    const nextProducts = currentProducts.map((p) => (p.id === productId ? updatedProduct : p));
+    const logItem = createLogItem(
+      updatedProduct,
+      livePkg,
+      'SET_ADJUST',
+      delta,
+      prevQty,
+      safeRestore,
+      `Son Tarama Geri Alındı (${prevQty} → ${safeRestore})`,
+      'MANUAL'
+    );
+    const nextLogs = [logItem, ...logsRef.current].slice(0, 200);
+    persistProductsAndLogs(nextProducts, nextLogs);
+
+    return { updatedProduct, restoredQty: safeRestore };
   };
 
   // Persist barcode assignment from scanner to an existing package
@@ -248,7 +406,10 @@ export default function App() {
     const livePkg = liveProduct.packages.find((p) => p.koliId === koliId);
     if (!livePkg) return null;
 
-    const updatedPkg: PackageItem = { ...livePkg, barcode: cleanBarcode };
+    const updatedPkg: PackageItem = {
+      ...livePkg,
+      barcode: cleanBarcode,
+    };
     const updatedProduct: Product = {
       ...liveProduct,
       packages: liveProduct.packages.map((p) => (p.koliId === koliId ? updatedPkg : p)),
@@ -272,7 +433,7 @@ export default function App() {
     return { updatedProduct, updatedPkg };
   };
 
-  // Quick inline +1/-1 button on product card / search list
+  // Quick inline +1/-1 button on product card / search list (updates only the selected product box)
   const handleQuickCardAdjust = (product: Product, pkg: PackageItem, change: number) => {
     const currentProducts = productsRef.current;
     const liveProduct = currentProducts.find((p) => p.id === product.id) || product;
@@ -283,17 +444,17 @@ export default function App() {
     const actualChange = newQty - oldQty;
     if (actualChange === 0) return;
 
+    const nowIso = new Date().toISOString();
     const updatedPackages = liveProduct.packages.map((p) =>
       p.koliId === livePkg.koliId ? { ...p, quantity: newQty } : p
     );
-
     const updatedProduct: Product = {
       ...liveProduct,
       packages: updatedPackages,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     };
-
     const nextProducts = currentProducts.map((p) => (p.id === liveProduct.id ? updatedProduct : p));
+
     const logItem = createLogItem(
       updatedProduct,
       livePkg,
@@ -308,7 +469,7 @@ export default function App() {
     persistProductsAndLogs(nextProducts, nextLogs);
   };
 
-  // Confirm manual adjustment from StockAdjustModal (single atomic write)
+  // Confirm manual adjustment from StockAdjustModal (updates only the selected product)
   const handleConfirmAdjustment = (
     productId: string,
     koliId: string,
@@ -321,6 +482,7 @@ export default function App() {
     if (!product) return { updatedProduct: currentProducts[0], newLogs: logsRef.current };
 
     const safeAmount = Math.max(0, Math.floor(amount));
+    const nowIso = new Date().toISOString();
     const createdLogs: StockLogItem[] = [];
 
     const updatedPackages = product.packages.map((pkg) => {
@@ -360,45 +522,147 @@ export default function App() {
     const updatedProduct: Product = {
       ...product,
       packages: updatedPackages,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     };
 
     const nextProducts = currentProducts.map((p) => (p.id === product.id ? updatedProduct : p));
-    const nextLogs = createdLogs.length > 0 ? [...createdLogs, ...logsRef.current].slice(0, 200) : logsRef.current;
+    const nextLogs =
+      createdLogs.length > 0 ? [...createdLogs, ...logsRef.current].slice(0, 200) : logsRef.current;
     persistProductsAndLogs(nextProducts, nextLogs);
 
     return { updatedProduct, newLogs: createdLogs };
   };
 
-  // Save new or edited product
+  // Save new or edited product (keeps each product's stock independent)
   const handleSaveProduct = (productData: Omit<Product, 'id' | 'updatedAt'>, editId?: string) => {
     const currentProducts = productsRef.current;
+    const nowIso = new Date().toISOString();
+
     if (editId) {
-      const updated = currentProducts.map((p) =>
+      const nextProducts = currentProducts.map((p) =>
         p.id === editId
           ? {
               ...p,
               ...productData,
-              updatedAt: new Date().toISOString(),
+              updatedAt: nowIso,
             }
           : p
       );
-      persistProducts(updated);
+      persistProducts(nextProducts);
     } else {
       const newProd: Product = {
         ...productData,
         id: 'prod-' + Date.now(),
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       };
       persistProducts([newProd, ...currentProducts]);
     }
     setEditingProduct(null);
   };
 
-  // Delete product and all its packages
+  // Atomically delete one or more products while preserving existing logs and recording deletion entries
+  const handleDeleteProducts = (productIds: string[], reasonLabel: string) => {
+    const idSet = new Set(productIds);
+    const targets = productsRef.current.filter((p) => idSet.has(p.id));
+    if (targets.length === 0) return;
+
+    const newLogs: StockLogItem[] = targets.map((prod) => {
+      const totalStock = prod.packages.reduce((sum, pkg) => sum + pkg.quantity, 0);
+      return createLogItem(
+        prod,
+        null,
+        'SET_ADJUST',
+        -totalStock,
+        totalStock,
+        0,
+        reasonLabel,
+        'MANUAL'
+      );
+    });
+
+    const nextProducts = productsRef.current.filter((p) => !idSet.has(p.id));
+    const nextLogs = [...newLogs, ...logsRef.current].slice(0, 200);
+
+    if (selectedProduct && idSet.has(selectedProduct.id)) {
+      setSelectedProduct(null);
+      setSelectedPackage(null);
+    }
+    if (editingProduct && idSet.has(editingProduct.id)) {
+      setEditingProduct(null);
+    }
+
+    persistProductsAndLogs(nextProducts, nextLogs);
+  };
+
+  // Atomically delete selected packages from a product (re-indexing remaining boxes or deleting the whole product if none remain)
+  const handleDeletePackages = (productId: string, koliIds: string[]) => {
+    const product = productsRef.current.find((p) => p.id === productId);
+    if (!product) return;
+
+    const koliIdSet = new Set(koliIds);
+    const deletedPackages = product.packages.filter((pkg) => koliIdSet.has(pkg.koliId));
+    if (deletedPackages.length === 0) return;
+
+    const remaining = product.packages
+      .filter((pkg) => !koliIdSet.has(pkg.koliId))
+      .sort((a, b) => a.koliIndex - b.koliIndex);
+
+    if (remaining.length === 0) {
+      handleDeleteProducts([productId], 'Tüm Koliler Silindi — Ürün Kaldırıldı');
+      return;
+    }
+
+    const nextCount = remaining.length;
+    const reindexedPackages: PackageItem[] = remaining.map((pkg, idx) => {
+      const newIndex = idx + 1;
+      const isDefaultName = /^Koli \d+\/\d+$/.test(pkg.name.trim());
+      return {
+        ...pkg,
+        koliIndex: newIndex,
+        name: isDefaultName ? `Koli ${newIndex}/${nextCount}` : pkg.name,
+      };
+    });
+
+    const updatedProduct: Product = {
+      ...product,
+      packages: reindexedPackages,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const deletionLogs: StockLogItem[] = deletedPackages.map((pkg) =>
+      createLogItem(
+        product,
+        pkg,
+        'SET_ADJUST',
+        -pkg.quantity,
+        pkg.quantity,
+        0,
+        'Koli Silindi',
+        'MANUAL'
+      )
+    );
+
+    const nextProducts = productsRef.current.map((p) =>
+      p.id === productId ? updatedProduct : p
+    );
+    const nextLogs = [...deletionLogs, ...logsRef.current].slice(0, 200);
+
+    if (selectedProduct?.id === productId) {
+      setSelectedProduct(updatedProduct);
+      if (selectedPackage && koliIdSet.has(selectedPackage.koliId)) {
+        setSelectedPackage(null);
+      }
+    }
+    if (editingProduct?.id === productId) {
+      setEditingProduct(updatedProduct);
+    }
+
+    persistProductsAndLogs(nextProducts, nextLogs);
+  };
+
+  // Delete product and all its packages (used by ProductCard / AddProductModal)
   const handleDeleteProduct = (product: Product) => {
-    const updated = productsRef.current.filter((p) => p.id !== product.id);
-    persistProducts(updated);
+    handleDeleteProducts([product.id], 'Ürün Silindi');
   };
 
   // Export CSV Modal
@@ -410,17 +674,17 @@ export default function App() {
   const handleImportProducts = (importedProducts: Product[], mergeMode: 'MERGE' | 'ADD_NEW') => {
     const updatedProducts = [...productsRef.current];
 
-    importedProducts.forEach((newProd) => {
+    importedProducts.forEach((preparedProd) => {
       if (mergeMode === 'MERGE') {
         const existingIdx = updatedProducts.findIndex(
-          (p) => p.name.trim().toLowerCase() === newProd.name.trim().toLowerCase()
+          (p) => p.name.trim().toLowerCase() === preparedProd.name.trim().toLowerCase()
         );
 
         if (existingIdx !== -1) {
           const existing = updatedProducts[existingIdx];
           const mergedPackages = [...existing.packages];
 
-          newProd.packages.forEach((newPkg) => {
+          preparedProd.packages.forEach((newPkg) => {
             const cleanNewBarcode = (newPkg.barcode || '').trim();
             const existingPkgIdx = mergedPackages.findIndex((p) => {
               const cleanExistingBarcode = (p.barcode || '').trim();
@@ -443,22 +707,22 @@ export default function App() {
               mergedPackages.push({
                 ...newPkg,
                 koliIndex: mergedPackages.length + 1,
-                koliId: `${existing.id}-koli-${mergedPackages.length + 1}-${Date.now()}`,
+                koliId: `${existing.id}-koli-${mergedPackages.length + 1}-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
               });
             }
           });
 
           updatedProducts[existingIdx] = {
             ...existing,
-            category: newProd.category || existing.category,
+            category: preparedProd.category || existing.category,
             packages: mergedPackages,
             updatedAt: new Date().toISOString(),
           };
         } else {
-          updatedProducts.unshift(newProd);
+          updatedProducts.unshift(preparedProd);
         }
       } else {
-        updatedProducts.unshift(newProd);
+        updatedProducts.unshift(preparedProd);
       }
     });
 
@@ -467,6 +731,7 @@ export default function App() {
 
   // Calculate Warehouse Stats
   const stats = useMemo(() => calculateWarehouseStats(products), [products]);
+  const sharedBarcodeMap = useMemo(() => buildSharedBarcodeMap(products), [products]);
 
   // All unique categories for filter
   const categories = useMemo(() => {
@@ -601,7 +866,7 @@ export default function App() {
           matchedKoliIds = matchedBarcodePkgs.map((p) => p.koliId);
         }
 
-        return { product: prod, matchedKoliIds };
+        return { product: prod, matchedKoliIds, setStatus };
       })
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   }, [products, normalizedSearch, hasActiveSearch, categoryFilter, stockStatusFilter]);
@@ -629,6 +894,7 @@ export default function App() {
           setEditingProduct(null);
           setIsAddModalOpen(true);
         }}
+        onOpenDeleteManager={() => setIsDeleteModalOpen(true)}
         onOpenHistory={() => setIsHistoryOpen(true)}
         onExportCSV={handleExportCSV}
         onOpenPrintLabels={() => {
@@ -1042,8 +1308,7 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-150">
-                      {searchResults.flatMap(({ product: prod, matchedKoliIds }) => {
-                        const setStatus = calculateCompleteSet(prod);
+                      {searchResults.flatMap(({ product: prod, matchedKoliIds, setStatus }) => {
                         const isFiltered =
                           matchedKoliIds &&
                           matchedKoliIds.length > 0 &&
@@ -1069,7 +1334,24 @@ export default function App() {
                             {pkg.koliIndex} / {prod.packages.length}
                           </span>
                         </td>
-                        <td className="p-4 font-semibold text-gray-800">{pkg.name}</td>
+                        <td className="p-4 font-semibold text-gray-800">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{pkg.name}</span>
+                            {(() => {
+                              const shared = sharedBarcodeMap.get(normalizeBarcode(pkg.barcode));
+                              if (!shared || shared.productCount <= 1) return null;
+                              return (
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0"
+                                  title={`Ortak parça (${shared.productNames.join(', ')})`}
+                                >
+                                  <Link2 className="w-2.5 h-2.5" />
+                                  <span>Ortak · {shared.productCount}</span>
+                                </span>
+                              );
+                            })()}
+                          </div>
+                        </td>
                         <td className="p-4">
                           <div className="flex items-center space-x-1.5 font-mono text-gray-600">
                             <Barcode className="w-3.5 h-3.5 text-gray-400" />
@@ -1133,8 +1415,7 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-150">
-                    {filteredProducts.map((prod) => {
-                      const setStatus = calculateCompleteSet(prod);
+                    {searchResults.map(({ product: prod, setStatus }) => {
                       const totalPhysical = prod.packages.reduce((sum, p) => sum + p.quantity, 0);
                       const hasMissing =
                         setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
@@ -1172,15 +1453,15 @@ export default function App() {
                           <td className="p-4 text-center">
                             {setStatus.completeSets > 0 && !hasMissing ? (
                               <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                ✅ Sevkiyata Hazır
+                                Sevkiyata Hazır
                               </span>
                             ) : hasMissing ? (
                               <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                                ⚠️ Eksik Kolili ({setStatus.missingPackagesToReachMax.length} koli eksik)
+                                Eksik Kolili ({setStatus.missingPackagesToReachMax.length} koli eksik)
                               </span>
                             ) : (
-                              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
-                                🚨 Stok Yok / Tamamlanmamış
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-gray-100 text-gray-700 border border-gray-200">
+                                Stok Yok
                               </span>
                             )}
                           </td>
@@ -1219,6 +1500,7 @@ export default function App() {
                   key={prod.id}
                   product={prod}
                   viewMode={viewMode}
+                  sharedBarcodeMap={sharedBarcodeMap}
                   matchedKoliIds={matchedKoliIds}
                   isShowingAllPackages={expandedProductIds.has(prod.id)}
                   onToggleShowAllPackages={() => toggleShowAllPackages(prod.id)}
@@ -1342,6 +1624,19 @@ export default function App() {
                                 <span className="font-semibold text-gray-900 truncate">
                                   {pkg.name}
                                 </span>
+                                {(() => {
+                                  const shared = sharedBarcodeMap.get(normalizeBarcode(pkg.barcode));
+                                  if (!shared || shared.productCount <= 1) return null;
+                                  return (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0"
+                                      title={`Ortak parça (${shared.productNames.join(', ')})`}
+                                    >
+                                      <Link2 className="w-2.5 h-2.5" />
+                                      <span>Ortak · {shared.productCount}</span>
+                                    </span>
+                                  );
+                                })()}
                               </div>
                               <div className="text-[11px] text-gray-500 font-mono mt-1 flex items-center gap-1">
                                 <Barcode className="w-3 h-3 text-gray-400 shrink-0" />
@@ -1490,6 +1785,19 @@ export default function App() {
                                   >
                                     {isMissing ? 'Eksik' : 'Tamam'}
                                   </span>
+                                  {(() => {
+                                    const shared = sharedBarcodeMap.get(normalizeBarcode(pkg.barcode));
+                                    if (!shared || shared.productCount <= 1) return null;
+                                    return (
+                                      <span
+                                        className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0"
+                                        title={`Ortak parça (${shared.productNames.join(', ')})`}
+                                      >
+                                        <Link2 className="w-2.5 h-2.5" />
+                                        <span>Ortak · {shared.productCount}</span>
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                                 <div className="text-[11px] text-gray-500 font-mono mt-1 flex items-center gap-1">
                                   <Barcode className="w-3 h-3 text-gray-400 shrink-0" />
@@ -1566,6 +1874,8 @@ export default function App() {
         onClose={() => setIsQuickScanOpen(false)}
         products={products}
         onScanAction={handleScanAction}
+        onReassignSharedScan={handleReassignSharedScan}
+        onUndoScan={handleUndoScan}
         onAssignBarcodeToPackage={handleAssignBarcodeToPackage}
         onOpenAddProductWithBarcode={(barcode) => {
           setEditingProduct(null);
@@ -1604,6 +1914,7 @@ export default function App() {
         onDelete={handleDeleteProduct}
         editingProduct={editingProduct}
         initialBarcode={initialBarcodeForAdd}
+        existingProducts={products}
       />
 
       {/* 4. Manual Stock Adjust Modal */}
@@ -1651,6 +1962,15 @@ export default function App() {
         onClose={() => setIsExcelImportOpen(false)}
         existingProducts={products}
         onImportProducts={handleImportProducts}
+      />
+
+      {/* 9. Product & Package Delete Manager Modal */}
+      <DeleteManagerModal
+        isOpen={isDeleteModalOpen}
+        onClose={() => setIsDeleteModalOpen(false)}
+        products={products}
+        onDeleteProducts={handleDeleteProducts}
+        onDeletePackages={handleDeletePackages}
       />
     </div>
   );
