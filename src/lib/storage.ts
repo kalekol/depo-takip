@@ -233,7 +233,6 @@ export function exportInventoryToXLSX(
   if (options.viewMode === 'PRODUCT_SUMMARY') {
     const sheetData = productRows.map((row) => ({
       'Ürün Adı': row.productName,
-      'Kategori': row.category,
       'Koli Sayısı': row.koliCount,
       'Hazır Tam Takım': row.completeSets,
       'Toplam Fiziksel Koli': row.totalPhysical,
@@ -242,12 +241,11 @@ export function exportInventoryToXLSX(
     }));
     const worksheet = XLSX.utils.json_to_sheet(sheetData);
     worksheet['!cols'] = [
-      { wch: 36 },
-      { wch: 20 },
-      { wch: 12 },
+      { wch: 38 },
+      { wch: 13 },
       { wch: 16 },
       { wch: 20 },
-      { wch: 26 },
+      { wch: 28 },
       { wch: 16 },
     ];
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Urun_Ozeti');
@@ -255,7 +253,6 @@ export function exportInventoryToXLSX(
   } else {
     const sheetData = packageRows.map((row) => ({
       'Ürün Adı': row.productName,
-      'Kategori': row.category,
       'Koli Sırası': row.koliOrder,
       'Koli Adı': row.koliName,
       'Koli Barkodu': row.barcode,
@@ -266,11 +263,11 @@ export function exportInventoryToXLSX(
     }));
     const worksheet = XLSX.utils.json_to_sheet(sheetData);
 
-    // Force barcode column (E) cells to string type so Excel never uses scientific notation
+    // Force barcode column (D) cells to string type so Excel never uses scientific notation
     if (worksheet['!ref']) {
       const range = XLSX.utils.decode_range(worksheet['!ref']);
       for (let r = range.s.r + 1; r <= range.e.r; r++) {
-        const cellAddr = XLSX.utils.encode_cell({ r, c: 4 });
+        const cellAddr = XLSX.utils.encode_cell({ r, c: 3 });
         const cell = worksheet[cellAddr];
         if (cell) {
           cell.t = 's';
@@ -281,10 +278,9 @@ export function exportInventoryToXLSX(
     }
 
     worksheet['!cols'] = [
-      { wch: 34 },
-      { wch: 20 },
+      { wch: 36 },
       { wch: 12 },
-      { wch: 26 },
+      { wch: 28 },
       { wch: 20 },
       { wch: 18 },
       { wch: 16 },
@@ -310,7 +306,6 @@ export function exportProductSummaryCSV(
 
   const headers = [
     'Ürün Adı',
-    'Kategori',
     'Koli Çeşidi',
     'Hazır Tam Takım Sayısı',
     'Toplam Fiziksel Koli',
@@ -322,7 +317,6 @@ export function exportProductSummaryCSV(
     headers.map(escapeCSVCell),
     ...productRows.map((row) => [
       escapeCSVCell(row.productName),
-      escapeCSVCell(row.category),
       escapeCSVCell(`${row.koliCount} Koli`),
       row.completeSets.toString(),
       row.totalPhysical.toString(),
@@ -348,7 +342,6 @@ export function exportPackageDetailCSV(
 
   const headers = [
     'Ürün Adı',
-    'Kategori',
     'Koli Sırası',
     'Koli Adı',
     'Koli Barkodu',
@@ -362,7 +355,6 @@ export function exportPackageDetailCSV(
     headers.map(escapeCSVCell),
     ...packageRows.map((row) => [
       escapeCSVCell(row.productName),
-      escapeCSVCell(row.category),
       escapeCSVCell(row.koliOrder),
       escapeCSVCell(row.koliName),
       escapeCSVCell(row.barcode),

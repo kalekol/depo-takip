@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   SessionReportData,
+  PdfOrientation,
   formatDateTR,
   formatSigned,
   exportSessionToPDF,
@@ -20,6 +21,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
   onClose,
   report,
 }) => {
+  const [orientation, setOrientation] = useState<PdfOrientation>('landscape');
   if (!isOpen || !report) return null;
 
   const isShipment = report.mode === 'SHIPMENT';
@@ -65,7 +67,36 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div
+            className="inline-flex items-center p-0.5 bg-slate-900 rounded-lg border border-slate-700"
+            role="group"
+            aria-label="Sayfa yönü"
+          >
+            <button
+              type="button"
+              onClick={() => setOrientation('landscape')}
+              className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                orientation === 'landscape'
+                  ? 'bg-white text-slate-900'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Yatay
+            </button>
+            <button
+              type="button"
+              onClick={() => setOrientation('portrait')}
+              className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                orientation === 'portrait'
+                  ? 'bg-white text-slate-900'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Dikey
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => exportSessionToXLSX(report)}
@@ -77,7 +108,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
 
           <button
             type="button"
-            onClick={() => exportSessionToPDF(report)}
+            onClick={() => exportSessionToPDF(report, orientation)}
             className={`min-h-[40px] px-3.5 py-2 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer ${accentBtn}`}
           >
             <Download className="w-4 h-4 shrink-0" />
@@ -95,11 +126,15 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-3 sm:p-8 flex justify-center">
-        <article className="bg-white text-slate-900 w-full max-w-[1120px] min-h-[600px] shadow-2xl border border-slate-200 rounded-sm overflow-hidden flex flex-col self-start">
+      <div className="flex-1 overflow-auto p-3 sm:p-6 flex justify-center">
+        <article
+          className={`bg-white text-slate-900 w-full min-h-[600px] shadow-2xl border border-slate-200 rounded-sm overflow-hidden flex flex-col self-start transition-all ${
+            orientation === 'portrait' ? 'max-w-[794px]' : 'max-w-[1120px]'
+          }`}
+        >
           <div className={`h-2 w-full ${accentBar}`} />
 
-          <div className="p-5 sm:p-10 space-y-6 flex-1">
+          <div className="p-4 sm:p-7 space-y-4 flex-1">
             <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 border-b border-slate-200 pb-5">
               <div className="space-y-1">
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
@@ -151,113 +186,119 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
               </div>
             )}
 
-            <section
-              className={`grid gap-3 ${
-                isShipment ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-5'
-              }`}
-            >
-              {isShipment ? (
-                <>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Etkilenen Ürün</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                      {report.stats.affectedProductCount}
+            <section className="bg-slate-50 border border-slate-300 rounded-md overflow-hidden">
+              <div
+                className={`grid divide-y sm:divide-y-0 divide-x divide-slate-200 ${
+                  isShipment
+                    ? 'grid-cols-2 sm:grid-cols-4'
+                    : orientation === 'portrait'
+                    ? 'grid-cols-2 sm:grid-cols-3'
+                    : 'grid-cols-2 lg:grid-cols-5'
+                }`}
+              >
+                {isShipment ? (
+                  <>
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Etkilenen Ürün</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                        {report.stats.affectedProductCount}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Etkilenen Koli</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                      {report.stats.affectedPackageCount}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Etkilenen Koli</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                        {report.stats.affectedPackageCount}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Toplam Gelen</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
-                      +{report.stats.totalIncomingUnits}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Toplam Gelen</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-emerald-700">
+                        +{report.stats.totalIncomingUnits}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Rapor Tipi</div>
-                    <div className="text-sm font-bold text-slate-900 mt-1.5">
-                      {isProductView ? 'Ürün Bazlı' : 'Koli Bazlı'}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Görünüm</span>
+                      <span className="text-xs font-bold text-slate-900 whitespace-nowrap">
+                        {isProductView ? 'Ürün Bazlı' : 'Koli Bazlı'}
+                      </span>
                     </div>
-                  </div>
-                </>
-              ) : isOutbound ? (
-                <>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Çıkacak Ürün</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                      {report.stats.affectedProductCount}
+                  </>
+                ) : isOutbound ? (
+                  <>
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Çıkacak Ürün</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                        {report.stats.affectedProductCount}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Çıkacak Koli</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                      {report.stats.affectedPackageCount}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Çıkacak Koli</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                        {report.stats.affectedPackageCount}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-rose-50 border border-rose-200 rounded-lg p-3">
-                    <div className="text-xs text-rose-800">Fiili Düşüş</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-rose-700 mt-0.5">
-                      −{report.stats.totalOutgoingUnits}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2 bg-rose-50/70">
+                      <span className="text-xs text-rose-900 truncate">Fiili Düşüş</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-rose-700">
+                        −{report.stats.totalOutgoingUnits}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-orange-50 border border-orange-200 rounded-lg p-3">
-                    <div className="text-xs text-orange-800">Eksik / Dengesiz</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-orange-700 mt-0.5">
-                      {report.stats.incompleteProductCount}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2 bg-orange-50/60">
+                      <span className="text-xs text-orange-900 truncate">Eksik / Dengesiz</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-orange-700">
+                        {report.stats.incompleteProductCount}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 col-span-2 sm:col-span-1">
-                    <div className="text-xs text-amber-800">0&apos;a İnecek Koli</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-amber-800 mt-0.5">
-                      {report.stats.clampedBoxCount}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2 bg-amber-50/60 col-span-2 sm:col-span-1">
+                      <span className="text-xs text-amber-900 truncate">0&apos;a İnecek</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-amber-800">
+                        {report.stats.clampedBoxCount}
+                      </span>
                     </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Sayılan Koli</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                      {report.stats.affectedPackageCount}
+                  </>
+                ) : (
+                  <>
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Sayılan Koli</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                        {report.stats.affectedPackageCount}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Fazla (+)</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
-                      {report.stats.surplusBoxCount}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Fazla (+)</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-emerald-700">
+                        {report.stats.surplusBoxCount}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Eksik (-)</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-rose-700 mt-0.5">
-                      {report.stats.shortageBoxCount}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Eksik (−)</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-rose-700">
+                        {report.stats.shortageBoxCount}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    <div className="text-xs text-slate-500">Eşit (0)</div>
-                    <div className="text-lg font-bold font-mono tabular-nums text-slate-700 mt-0.5">
-                      {report.stats.equalBoxCount}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Eşit (0)</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-slate-700">
+                        {report.stats.equalBoxCount}
+                      </span>
                     </div>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 col-span-2 sm:col-span-1">
-                    <div className="text-xs text-slate-500">Net Fark</div>
-                    <div
-                      className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${
-                        report.stats.netDiffUnits > 0
-                          ? 'text-emerald-700'
-                          : report.stats.netDiffUnits < 0
-                          ? 'text-rose-700'
-                          : 'text-slate-800'
-                      }`}
-                    >
-                      {formatSigned(report.stats.netDiffUnits)}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
+                      <span className="text-xs text-slate-600 truncate">Net Fark</span>
+                      <span
+                        className={`text-sm font-bold font-mono tabular-nums ${
+                          report.stats.netDiffUnits > 0
+                            ? 'text-emerald-700'
+                            : report.stats.netDiffUnits < 0
+                            ? 'text-rose-700'
+                            : 'text-slate-800'
+                        }`}
+                      >
+                        {formatSigned(report.stats.netDiffUnits)}
+                      </span>
                     </div>
-                  </div>
-                </>
-              )}
+                  </>
+                )}
+              </div>
             </section>
 
             <div className="overflow-x-auto border border-slate-300 rounded-sm">
@@ -266,7 +307,6 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                   <thead className="bg-slate-900 text-white">
                     <tr>
                       <th className="text-left font-semibold px-3 py-2.5">Ürün Adı</th>
-                      <th className="text-left font-semibold px-3 py-2.5">Kategori</th>
                       <th className="text-center font-semibold px-3 py-2.5">
                         {isShipment
                           ? 'İşlem / Koli'
@@ -304,7 +344,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                   <tbody className="divide-y divide-slate-200">
                     {report.productRows.length === 0 ? (
                       <tr>
-                        <td colSpan={10} className="text-center py-8 text-slate-500">
+                        <td colSpan={9} className="text-center py-8 text-slate-500">
                           Seçilen filtreye uygun kayıt bulunamadı.
                         </td>
                       </tr>
@@ -324,7 +364,6 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                               </div>
                             )}
                           </td>
-                          <td className="px-3 py-2">{row.category}</td>
                           <td className="px-3 py-2 text-center font-mono tabular-nums">
                             {row.countedKoliCount}/{row.totalKoliCount}
                           </td>

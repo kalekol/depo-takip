@@ -25,6 +25,7 @@ import { ExportModal } from './components/ExportModal';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { DeleteManagerModal } from './components/DeleteManagerModal';
 import { StockSessionModal } from './components/StockSessionModal';
+import { StockStatusReportModal } from './components/StockStatusReportModal';
 import {
   SessionMode,
   SessionDraft,
@@ -93,6 +94,7 @@ export default function App() {
   const [isExcelImportOpen, setIsExcelImportOpen] = useState<boolean>(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
   const [activeSessionMode, setActiveSessionMode] = useState<SessionMode | null>(null);
+  const [isStockReportOpen, setIsStockReportOpen] = useState<boolean>(false);
   const [hasShipmentDraft, setHasShipmentDraft] = useState<boolean>(() =>
     hasActiveDraft('SHIPMENT')
   );
@@ -1075,6 +1077,7 @@ export default function App() {
         onOpenShipment={() => setActiveSessionMode('SHIPMENT')}
         onOpenOutbound={() => setActiveSessionMode('OUTBOUND')}
         onOpenStockCount={() => setActiveSessionMode('COUNT')}
+        onOpenStockReport={() => setIsStockReportOpen(true)}
         hasShipmentDraft={hasShipmentDraft}
         hasOutboundDraft={hasOutboundDraft}
         hasCountDraft={hasCountDraft}
@@ -1090,92 +1093,78 @@ export default function App() {
 
       {/* Main Single-View Content Dashboard */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-6 overflow-x-hidden min-w-0">
-        {/* Warehouse KPI Overview Cards */}
+        {/* Minimal Single-Line Warehouse Summary Strip */}
         <section aria-label="Depo Özeti ve İstatistikler">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {/* Card 1: Toplam Ürün & Koli Çeşidi */}
-            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
-              <div className="p-3 bg-amber-500/10 text-amber-600 rounded-xl">
-                <Boxes className="w-6 h-6 stroke-[2.5]" />
+          <div className="bg-white border border-gray-200 rounded-xl shadow-xs overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-gray-200">
+            {/* Item 1: Kayıtlı Ürün & Koli */}
+            <div className="px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 text-gray-600">
+                <Boxes className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span className="text-xs font-medium truncate">Ürün / Koli</span>
               </div>
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                  KAYITLI TAKIM & KOLİ
-                </div>
-                <div className="text-xl sm:text-2xl font-black text-gray-900 mt-0.5">
-                  {stats.totalProducts}{' '}
-                  <span className="text-sm font-normal text-gray-500">
-                    ({stats.totalKoliTypes} Koli)
-                  </span>
-                </div>
+              <div className="text-sm font-bold text-gray-900 font-mono tabular-nums whitespace-nowrap shrink-0">
+                {stats.totalProducts}
+                <span className="text-xs font-medium text-gray-500 ml-1">
+                  ({stats.totalKoliTypes})
+                </span>
               </div>
             </div>
 
-            {/* Card 2: Hazır Sevk Edilebilir Tam Set (Tıklanınca Sevke Hazır listesini açar) */}
+            {/* Item 2: Sevk Edilebilir Tam Set */}
             <button
               type="button"
               onClick={() => setActiveSection('READY')}
-              className={`text-left rounded-2xl p-4 sm:p-5 border shadow-sm flex items-center space-x-4 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+              className={`px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0 text-left transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 ${
                 activeSection === 'READY'
-                  ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-500/30'
-                  : readyProductGroups.length > 0
-                  ? 'bg-white border-emerald-200/80 hover:border-emerald-300 hover:bg-emerald-50/40'
-                  : 'bg-white border-gray-200 hover:border-gray-300'
+                  ? 'bg-emerald-50 text-emerald-950'
+                  : 'hover:bg-emerald-50/60 text-gray-600'
               }`}
             >
-              <div className="p-3 bg-emerald-500/10 text-emerald-600 rounded-xl shrink-0">
-                <PackageCheck className="w-6 h-6 stroke-[2.5]" />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <PackageCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="text-xs font-medium truncate">Tam Takım</span>
               </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold uppercase tracking-wider text-gray-500 truncate">
-                  SEVK EDİLEBİLİR TAM SET
-                </div>
-                <div className="text-xl sm:text-2xl font-black text-emerald-700 mt-0.5 tabular-nums">
-                  {stats.totalCompleteSets}{' '}
-                  <span className="text-sm font-normal text-gray-500">
-                    Takım Hazır ({readyProductGroups.length} Ürün)
-                  </span>
-                </div>
+              <div className="text-sm font-bold text-emerald-700 font-mono tabular-nums whitespace-nowrap shrink-0">
+                {stats.totalCompleteSets}
+                <span className="text-xs font-medium text-emerald-700/75 ml-1">
+                  ({readyProductGroups.length})
+                </span>
               </div>
             </button>
 
-            {/* Card 3: Fiziksel Koli Adedi */}
-            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
-              <div className="p-3 bg-blue-500/10 text-blue-600 rounded-xl">
-                <Layers className="w-6 h-6 stroke-[2.5]" />
+            {/* Item 3: Toplam Fiziki Koli */}
+            <div className="px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 text-gray-600">
+                <Layers className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span className="text-xs font-medium truncate">Fiziki Koli</span>
               </div>
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                  TOPLAM FİZİKSEL KOLİ
-                </div>
-                <div className="text-xl sm:text-2xl font-black text-gray-900 mt-0.5">
-                  {stats.totalPhysicalKoliCount}{' '}
-                  <span className="text-sm font-normal text-gray-500">Adet Koli</span>
-                </div>
+              <div className="text-sm font-bold text-gray-900 font-mono tabular-nums whitespace-nowrap shrink-0">
+                {stats.totalPhysicalKoliCount}
               </div>
             </div>
 
-            {/* Card 4: Eksik Takımlı Ürün (Tıklanınca ayrı Eksik Koliler bölümüne gider) */}
+            {/* Item 4: Eksik Kolili Ürün */}
             <button
               type="button"
               onClick={() => setActiveSection('MISSING')}
-              className={`text-left rounded-2xl p-4 sm:p-5 border shadow-sm flex items-center space-x-4 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 ${
-                stats.incompleteProductsCount > 0
-                  ? 'bg-rose-50/70 border-rose-200 hover:border-rose-300 hover:bg-rose-50'
-                  : 'bg-white border-gray-200 hover:border-gray-300'
+              className={`px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0 text-left transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-rose-500 ${
+                activeSection === 'MISSING'
+                  ? 'bg-rose-50 text-rose-950'
+                  : stats.incompleteProductsCount > 0
+                  ? 'bg-rose-50/40 hover:bg-rose-50/80 text-rose-900'
+                  : 'hover:bg-gray-50 text-gray-600'
               }`}
             >
-              <div className="p-3 bg-rose-500/10 text-rose-600 rounded-xl shrink-0">
-                <AlertTriangle className="w-6 h-6 stroke-[2.5]" />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                <span className="text-xs font-medium truncate">Eksik Kolili</span>
               </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold uppercase tracking-wider text-gray-500 truncate">
-                  EKSİK KOLİLİ TAKIM
-                </div>
-                <div className="text-xl sm:text-2xl font-black text-gray-900 mt-0.5 tabular-nums">
-                  {stats.incompleteProductsCount}{' '}
-                  <span className="text-sm font-normal text-gray-500">Ürün Uyarıda</span>
-                </div>
+              <div
+                className={`text-sm font-bold font-mono tabular-nums whitespace-nowrap shrink-0 ${
+                  stats.incompleteProductsCount > 0 ? 'text-rose-700' : 'text-gray-900'
+                }`}
+              >
+                {stats.incompleteProductsCount}
               </div>
             </button>
           </div>
@@ -2186,6 +2175,15 @@ export default function App() {
           }}
           onDraftStatusChange={refreshDraftFlags}
           onCommitSession={handleCommitStockSession}
+        />
+      )}
+
+      {/* 11. Stok Durum Raporu (Tam Takımlar + Eksik Koliler PDF & Yazdır) */}
+      {isStockReportOpen && (
+        <StockStatusReportModal
+          isOpen={true}
+          onClose={() => setIsStockReportOpen(false)}
+          products={products}
         />
       )}
     </div>

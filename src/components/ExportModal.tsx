@@ -268,7 +268,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <thead>
                   <tr className="bg-gray-100/90 border-b border-gray-200 text-gray-600">
                     <th className="py-3 px-4 font-bold">Ürün Adı</th>
-                    <th className="py-3 px-4 font-bold">Kategori</th>
                     <th className="py-3 px-4 font-bold text-center">Koli Yapısı</th>
                     <th className="py-3 px-4 font-bold text-center">Hazır Tam Takım</th>
                     <th className="py-3 px-4 font-bold text-center">Toplam Koli</th>
@@ -280,11 +279,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   {productRows.map((row, idx) => (
                     <tr key={`${row.productName}-${idx}`} className="hover:bg-gray-50/60 transition">
                       <td className="py-2.5 px-4 font-bold text-gray-900">{row.productName}</td>
-                      <td className="py-2.5 px-4 text-gray-600">
-                        <span className="px-2 py-0.5 bg-gray-100 rounded text-[11px] font-semibold">
-                          {row.category}
-                        </span>
-                      </td>
                       <td className="py-2.5 px-4 text-center text-gray-600 tabular-nums">
                         {row.koliCount} Koli
                       </td>
@@ -339,9 +333,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       key={`${row.productName}-${row.koliOrder}-${row.barcode}-${idx}`}
                       className="hover:bg-gray-50/60 transition"
                     >
-                      <td className="py-2.5 px-4">
-                        <div className="font-bold text-gray-900">{row.productName}</div>
-                        <div className="text-[10px] text-gray-500">{row.category}</div>
+                      <td className="py-2.5 px-4 font-bold text-gray-900">
+                        {row.productName}
                       </td>
                       <td className="py-2.5 px-4 font-bold text-gray-700 font-mono tabular-nums">
                         {row.koliOrder}

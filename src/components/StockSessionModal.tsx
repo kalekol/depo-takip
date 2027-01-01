@@ -1521,139 +1521,137 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                 </div>
               )}
 
-              <div
-                className={`grid gap-2.5 ${
-                  isShipment ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-5'
-                }`}
-              >
-                {isShipment ? (
-                  <>
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                      <div className="text-xs text-slate-500">Ürün</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-                        {reviewReportData.stats.affectedProductCount}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl overflow-hidden">
+                <div
+                  className={`grid divide-y sm:divide-y-0 divide-x divide-slate-200 ${
+                    isShipment ? 'grid-cols-3' : 'grid-cols-2 lg:grid-cols-5'
+                  }`}
+                >
+                  {isShipment ? (
+                    <>
+                      <div className="px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-600 truncate">Ürün</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                          {reviewReportData.stats.affectedProductCount}
+                        </span>
                       </div>
-                    </div>
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                      <div className="text-xs text-slate-500">Koli</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-                        {reviewReportData.stats.affectedPackageCount}
+                      <div className="px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-600 truncate">Koli</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                          {reviewReportData.stats.affectedPackageCount}
+                        </span>
                       </div>
-                    </div>
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
-                      <div className="text-xs text-emerald-800">Eklenecek</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-emerald-700">
-                        +{reviewReportData.stats.totalIncomingUnits}
+                      <div className="px-3 py-2 flex items-center justify-between gap-2 bg-emerald-50/70">
+                        <span className="text-xs text-emerald-900 truncate">Eklenecek</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-emerald-700">
+                          +{reviewReportData.stats.totalIncomingUnits}
+                        </span>
                       </div>
-                    </div>
-                  </>
-                ) : isOutbound ? (
-                  <>
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                      <div className="text-xs text-slate-500">Ürün</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-                        {reviewReportData.stats.affectedProductCount}
+                    </>
+                  ) : isOutbound ? (
+                    <>
+                      <div className="px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-600 truncate">Ürün</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                          {reviewReportData.stats.affectedProductCount}
+                        </span>
                       </div>
-                    </div>
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                      <div className="text-xs text-slate-500">Koli</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-                        {reviewReportData.stats.affectedPackageCount}
+                      <div className="px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-600 truncate">Koli</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                          {reviewReportData.stats.affectedPackageCount}
+                        </span>
                       </div>
-                    </div>
-                    <div className="bg-rose-50 border border-rose-200 rounded-xl p-3">
-                      <div className="text-xs text-rose-800">Fiili Düşüş</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-rose-700">
-                        −{reviewReportData.stats.totalOutgoingUnits}
-                      </div>
-                    </div>
-                    <div
-                      className={`border rounded-xl p-3 ${
-                        reviewReportData.stats.incompleteProductCount > 0
-                          ? 'bg-orange-50 border-orange-300'
-                          : 'bg-slate-50 border-slate-200'
-                      }`}
-                    >
-                      <div
-                        className={`text-xs ${
-                          reviewReportData.stats.incompleteProductCount > 0
-                            ? 'text-orange-800'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        Eksik / Dengesiz
+                      <div className="px-3 py-2 flex items-center justify-between gap-2 bg-rose-50/70">
+                        <span className="text-xs text-rose-900 truncate">Fiili Düşüş</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-rose-700">
+                          −{reviewReportData.stats.totalOutgoingUnits}
+                        </span>
                       </div>
                       <div
-                        className={`text-xl font-bold font-mono tabular-nums ${
-                          reviewReportData.stats.incompleteProductCount > 0
-                            ? 'text-orange-700'
-                            : 'text-slate-800'
+                        className={`px-3 py-2 flex items-center justify-between gap-2 ${
+                          reviewReportData.stats.incompleteProductCount > 0 ? 'bg-orange-50/80' : ''
                         }`}
                       >
-                        {reviewReportData.stats.incompleteProductCount}
-                      </div>
-                    </div>
-                    <div
-                      className={`border rounded-xl p-3 col-span-2 sm:col-span-1 ${
-                        reviewReportData.stats.clampedBoxCount > 0
-                          ? 'bg-amber-50 border-amber-300'
-                          : 'bg-slate-50 border-slate-200'
-                      }`}
-                    >
-                      <div
-                        className={`text-xs ${
-                          reviewReportData.stats.clampedBoxCount > 0
-                            ? 'text-amber-900'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        0&apos;a İnecek Koli
+                        <span
+                          className={`text-xs truncate ${
+                            reviewReportData.stats.incompleteProductCount > 0
+                              ? 'text-orange-900'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Eksik / Dengesiz
+                        </span>
+                        <span
+                          className={`text-sm font-bold font-mono tabular-nums ${
+                            reviewReportData.stats.incompleteProductCount > 0
+                              ? 'text-orange-700'
+                              : 'text-slate-800'
+                          }`}
+                        >
+                          {reviewReportData.stats.incompleteProductCount}
+                        </span>
                       </div>
                       <div
-                        className={`text-xl font-bold font-mono tabular-nums ${
-                          reviewReportData.stats.clampedBoxCount > 0
-                            ? 'text-amber-800'
-                            : 'text-slate-800'
+                        className={`px-3 py-2 flex items-center justify-between gap-2 col-span-2 lg:col-span-1 ${
+                          reviewReportData.stats.clampedBoxCount > 0 ? 'bg-amber-50/80' : ''
                         }`}
                       >
-                        {reviewReportData.stats.clampedBoxCount}
+                        <span
+                          className={`text-xs truncate ${
+                            reviewReportData.stats.clampedBoxCount > 0
+                              ? 'text-amber-900'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          0&apos;a İnecek
+                        </span>
+                        <span
+                          className={`text-sm font-bold font-mono tabular-nums ${
+                            reviewReportData.stats.clampedBoxCount > 0
+                              ? 'text-amber-800'
+                              : 'text-slate-800'
+                          }`}
+                        >
+                          {reviewReportData.stats.clampedBoxCount}
+                        </span>
                       </div>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                      <div className="text-xs text-slate-500">Sayılan</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-                        {reviewReportData.stats.affectedPackageCount}
+                    </>
+                  ) : (
+                    <>
+                      <div className="px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-600 truncate">Sayılan</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                          {reviewReportData.stats.affectedPackageCount}
+                        </span>
                       </div>
-                    </div>
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
-                      <div className="text-xs text-emerald-800">Fazla (+)</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-emerald-700">
-                        {reviewReportData.stats.surplusBoxCount}
+                      <div className="px-3 py-2 flex items-center justify-between gap-2 bg-emerald-50/60">
+                        <span className="text-xs text-emerald-900 truncate">Fazla (+)</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-emerald-700">
+                          {reviewReportData.stats.surplusBoxCount}
+                        </span>
                       </div>
-                    </div>
-                    <div className="bg-rose-50 border border-rose-200 rounded-xl p-3">
-                      <div className="text-xs text-rose-800">Eksik (-)</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-rose-700">
-                        {reviewReportData.stats.shortageBoxCount}
+                      <div className="px-3 py-2 flex items-center justify-between gap-2 bg-rose-50/60">
+                        <span className="text-xs text-rose-900 truncate">Eksik (−)</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-rose-700">
+                          {reviewReportData.stats.shortageBoxCount}
+                        </span>
                       </div>
-                    </div>
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                      <div className="text-xs text-slate-500">Eşit (0)</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-slate-800">
-                        {reviewReportData.stats.equalBoxCount}
+                      <div className="px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-600 truncate">Eşit (0)</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-slate-800">
+                          {reviewReportData.stats.equalBoxCount}
+                        </span>
                       </div>
-                    </div>
-                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 col-span-2 sm:col-span-1">
-                      <div className="text-xs text-blue-800">Net Fark</div>
-                      <div className="text-xl font-bold font-mono tabular-nums text-blue-700">
-                        {formatSigned(reviewReportData.stats.netDiffUnits)}
+                      <div className="px-3 py-2 flex items-center justify-between gap-2 bg-blue-50/70 col-span-2 lg:col-span-1">
+                        <span className="text-xs text-blue-900 truncate">Net Fark</span>
+                        <span className="text-sm font-bold font-mono tabular-nums text-blue-700">
+                          {formatSigned(reviewReportData.stats.netDiffUnits)}
+                        </span>
                       </div>
-                    </div>
-                  </>
-                )}
+                    </>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1771,7 +1769,6 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
                       <tr>
                         <th className="text-left font-semibold px-3 py-2.5">Ürün Adı</th>
-                        <th className="text-left font-semibold px-3 py-2.5">Kategori</th>
                         <th className="text-center font-semibold px-3 py-2.5">Koli</th>
                         <th className="text-right font-semibold px-3 py-2.5">
                           {isDeltaMode ? 'Mevcut' : 'Eski'}
@@ -1800,7 +1797,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     <tbody className="divide-y divide-slate-200">
                       {reviewReportData.productRows.length === 0 ? (
                         <tr>
-                          <td colSpan={9} className="text-center py-8 text-slate-500">
+                          <td colSpan={8} className="text-center py-8 text-slate-500">
                             Bu filtreye uygun ürün bulunamadı.
                           </td>
                         </tr>
@@ -1828,7 +1825,6 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                                   </div>
                                 )}
                             </td>
-                            <td className="px-3 py-2.5">{row.category}</td>
                             <td className="px-3 py-2.5 text-center font-mono tabular-nums">
                               {row.countedKoliCount}/{row.totalKoliCount}
                             </td>

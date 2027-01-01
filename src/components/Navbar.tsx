@@ -15,6 +15,7 @@ import {
   Truck,
   PackageMinus,
   ClipboardCheck,
+  FileText,
 } from 'lucide-react';
 import { usePWAInstall } from '../lib/usePWAInstall';
 
@@ -25,6 +26,7 @@ interface NavbarProps {
   onOpenShipment?: () => void;
   onOpenOutbound?: () => void;
   onOpenStockCount?: () => void;
+  onOpenStockReport?: () => void;
   hasShipmentDraft?: boolean;
   hasOutboundDraft?: boolean;
   hasCountDraft?: boolean;
@@ -41,6 +43,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenShipment,
   onOpenOutbound,
   onOpenStockCount,
+  onOpenStockReport,
   hasShipmentDraft = false,
   hasOutboundDraft = false,
   hasCountDraft = false,
@@ -206,6 +209,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 </span>
                               )}
                             </span>
+                          </button>
+                        )}
+
+                        {onOpenStockReport && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => runAndClose(onOpenStockReport)}
+                            className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-semibold text-gray-900 hover:bg-slate-100 flex items-center gap-3 transition"
+                          >
+                            <FileText className="w-4 h-4 text-slate-700 shrink-0" />
+                            <span className="truncate">Stok Durum Raporu</span>
                           </button>
                         )}
                       </div>

@@ -1,134 +1,104 @@
-# Sevkiyat Çıkar (Stoktan Düşme ve Eksik Koli Kontrolü)
+# Excel Sadeleştirme, Minimal Özet Şeridi ve Yatay/Dikey PDF Düzeni
 
-Depodan çıkış yapılan ürün ve kolilerin barkod veya manuel adetle taranıp eksik koli riskine karşı kontrol edilmesini, son onaydan sonra atomik olarak stoktan düşülmesini sağlayan **Sevkiyat Çıkar** akışı eklenir. **Sevkiyat Al** (yeşil/giriş) ve **Depo Sayım** (mavi/güncelleme) ekranlarıyla karışmaması için tamamen ayırt edici **mercan/turuncu-kırmızı çıkış kimliği**, belirgin yön ikonları ve takım bütünlüğü uyarı sistemi kullanılır.
-
-## Kullanıcı Onayları ve Kritik Kararlar
-
-> [!IMPORTANT]
-> Aşağıdaki üç kritik karar kullanıcı tarafından onaylanmıştır ve tasarım bu kurallara göre şekillendirilir:
-
-- **Eksik koli / takım bütünlüğü davranışı**: Bir ürünün kolileri eksik okutulduğunda veya adetler birbirini tutmadığında sistem eksik kolileri açıkça uyararak gösterir; kullanıcı isterse geri dönüp eksik koliyi ekleyebilir, isterse bilinçli şekilde onaylayarak çıkış yapabilir.
-- **Mevcut stoku aşan çıkışlar**: Çıkarılmak istenen adet mevcut stoktan fazlaysa stok eksiye düşürülmez; sistem ilgili satırda **Stok 0'a inecek** uyarısını gösterir ve onay sonrası stoku `0` olarak günceller.
-- **Taslak kaydı ve raporlama**: Yarım kalan çıkış oturumu cihazda taslak olarak saklanır ve menüde `· Taslak` notuyla gösterilir; **Gözden Geçir** ekranında ve işlem sonunda **PDF Önizle**, **PDF İndir** ve **Excel İndir** seçenekleri sunulur.
+Uygulamanın tüm Excel/CSV dışa aktarma çıktılarından **Kategori** sütununu kaldırıyor, büyük/yüksek özet kutucuklarını uygulama genelinde ince tek satırlık duyarlı bir özet şeridine dönüştürüyor ve PDF indirme/yazdırma işlemlerine **Yatay / Dikey (A4)** yön seçimi ekleyerek mobil, tablet ve masaüstü ekranlarla tam uyum sağlıyoruz.
 
 ---
 
-## 1. Genel Bakış ve Temel Kavram
+## Kullanıcı Kararları ve Önemli Tercihler
 
-- **Ne Yapar**: Kullanıcının sevkiyata giden ürünleri koli barkodlarıyla veya manuel aramayla listeye eklemesini, her ürünün tüm kolilerinin tam ve eşit adetlerde çıkıp çıkmadığını anlık olarak denetlemesini, olası eksik koli veya stok yetersizliği durumlarını gözden geçirmesini ve son onayla stoktan topluca düşmesini sağlar.
-- **Hedef Kullanıcı**: Depo sorumluları ve sevkiyat personeli (mobil telefon kamerasıyla hızlı okutma veya masaüstü/el terminali ile kontrol).
-- **Temel Değer**: Eksik koli gönderilmesini sevkiyat kapıdan çıkmadan yakalamak, yanlışlıkla stok ekleme/çıkarma karışıklığını sıfırlamak ve her çıkışı PDF/Excel belgesiyle kayıt altına almak.
+> [!IMPORTANT]
+> İlk aşamada onayladığınız üç temel karar planın tamamına uygulanacaktır.
+
+- **Onaylanan Karar 1 (Excel/CSV Sadeleştirme):** Kategori sütunu yalnızca sevkiyat/sayım raporlarından değil, genel envanter dışa aktarma dahil **tüm rapor ve stok Excel (.xlsx) ve CSV çıktılarından** kaldırılacaktır. Ekran içi kategori filtreleme ve yeni ürün içeri aktarma şablonu (ürünlerin kategori bilgisiyle eklenebilmesi için) korunacaktır.
+- **Onaylanan Karar 2 (Özet Şeridi Tasarımı):** Uygulama genelindeki tüm özet kartları (ana ekran, stok durum raporu, sevkiyat/sayım inceleme ekranı, PDF önizleme ekranları ve indirilen PDF belgeleri) **ince, tek satırlık özet şeridi** düzenine geçirilecektir; her kalemde etiket ve sayısal değer yan yana, yüksekliği düşük ve kırılmadan sarılan yapıda olacaktır.
+- **Onaylanan Karar 3 (PDF ve Yazdırma Yönü):** PDF indirme ve yazdırma araç çubuklarına **Yatay / Dikey** seçici eklenecektir. Hem indirilen PDF dosyası hem de önizleme kağıdı ve tarayıcı yazdırma çıktısı seçilen A4 yönüne göre sütun genişliklerini, yazı boyutlarını ve satır başına sayfa kapasitesini otomatik yeniden hesaplayacaktır.
+
+---
+
+## 1. Genel Bakış ve Temel Konsept
+
+- **Ne Yapar:** Raporların Excel/CSV tarafında PDF ile birebir tutarlı sade tablolar üretmesini sağlar; tüm ekranlarda gereksiz dikey yer kaplayan büyük istatistik kutularını kompakt, hızlı okunabilir bir şeride indirgeyerek ürün/koli tablolarına daha fazla alan açar; mobil, tablet ve masaüstünde hem canlı önizleme hem de PDF/yazdırma çıktısını seçilen sayfa yönüne göre otomatik ölçekler.
+- **Hedef Kullanıcı:** Depo ve sevkiyat görevlileri (telefonla barkod okutan saha personeli ve tablet/bilgisayardan rapor alıp yazdıran yöneticiler).
+- **Sağladığı Değer:** Daha fazla ürün satırının ilk bakışta görünmesi, daha temiz ve okunaklı çıktılar, tek tıkla yazıcıya uygun Yatay veya Dikey A4 raporu.
 
 ---
 
 ## 2. Kullanıcı Deneyimi ve Görsel Tasarım
 
-### Ayırt Edici Görsel Kimlik (Sevkiyat Al ile Karışmaması İçin)
+### Temel Kullanıcı Akışları
+1. **Excel / CSV Dışa Aktarma:** Kullanıcı *Dışa Aktar* penceresinden veya sevkiyat/sayım rapor ekranından dosya indirdiğinde tabloda **Kategori** sütunu olmadan doğrudan Ürün Adı, Koli/Adet, Barkod ve Durum bilgileriyle karşılaşır; barkod sütunu metin formatını korur.
+2. **Kompakt Özet Şeridi (Mobil · Tablet · Masaüstü):**
+   - **Masaüstünde:** Tüm özet metrikleri tek yatay şeritte, ince dikey ayırıcılarla yan yana dizilir (~40–44px yükseklik).
+   - **Tablette:** Gerektiğinde iki dengeli satıra veya esnek kaydırmaya düzgünce oturur, etiketler kesilmeden yan yana durur.
+   - **Mobilde:** Yatay boşlukları verimli kullanan 2 sütunlu kompakt satırlar veya esnek sarmalı şerit olarak gösterilir; ekran dışına taşma yaşanmaz.
+   - Ana ekrandaki etkileşimli özet kalemleri (*Sevk Edilebilir Tam Set* ve *Eksik Kolili Takım*) tıklanabilirliğini ve aktif vurgu stilini korur.
+3. **PDF / Yazdırma Yön Seçimi (Yatay / Dikey):**
+   - *Stok Durum Raporu* ve *Rapor Önizleme* üst çubuğunda kompakt bir **Yatay | Dikey** anahtarı yer alır.
+   - Seçim değiştiğinde canlı önizleme sayfasının genişlik/oran çerçevesi anında güncellenir (*Yatay*: geniş A4 görünümü, *Dikey*: daraltılmış dikey A4 görünümü).
+   - **PDF İndir** tıklandığında ilgili A4 yönüyle sütun oranları, başlık boşlukları, ince tek satırlık özet şeridi ve sayfa başına satır sayısı otomatik ayarlanır.
+   - **Yazdır** tıklandığında dinamik `@page` yön kuralı uygulanarak tarayıcı yazdırma önizlemesi seçilen Yatay veya Dikey A4 ölçüsüyle açılır.
 
-Mevcut depo uygulamasının sade, yüksek kontrastlı endüstriyel SaaS ve mobil dokunmatik estetiği korunarak üç oturum modu birbirinden renk, ikon, başlık ve fiil diliyle net şekilde ayrıştırılır:
-
-| Özellik | Sevkiyat Al (Giriş) | Sevkiyat Çıkar (Çıkış) | Depo Sayım (Güncelleme) |
-| :--- | :--- | :--- | :--- |
-| **Vurgu Rengi** | Zümrüt Yeşili (`emerald`) | Kızıl-Turuncu / Koyu Gül (`rose` / `orange`) | Gök Mavisi (`sky`) |
-| **İşaret & Yön** | İçe gelen kamyon + `+` | Çıkış yapan paket/kamyon (`PackageMinus`) + `−` | Kontrol panosu (`ClipboardCheck`) |
-| **Adet İşareti** | `+3` (stoka eklenecek) | `−3` (stoktan düşülecek) | `Eski → Yeni (Fark)` |
-| **Birincil Onay Butonu** | `Onayla ve Stoğa Ekle` | `Onayla ve Stoktan Düş` | `Onayla ve Stoku Güncelle` |
-| **Üst Şerit Metni** | `Stok Girişi` | `Stok Çıkışı · Eksik Koli Korumalı` | `Sayım Güncellemesi` |
-
-- **Tipografi ve Hizalama**: Tüm adet, eski/yeni stok ve fark sütunları dikey hizalama için `tabular-nums` (sabit genişlikli rakam) kullanır. Eksik koli uyarıları yalnızca renkle değil, belirgin uyarı ikonu ve açık Türkçe metinle (`2/3 koli · 1 eksik`) gösterilir; statik etiketler kutucuksuz sade metin (`·` ayraçlı) olarak yer alır.
-- **Mobil Ergonomi**: Üst başlıkta sabit kompakt kamera aç/kapat alanı, altta en az `44px` dokunma hedefli ana aksiyon çubuğu ve tek elle kolay erişilebilir `− / +` adet kontrolleri korunur.
-- **Anti-Karmaşa Disiplini**: Giriş ekranında yalnızca girilen koliler ve arama sonuçları (40 kayıt sınırıyla) görünür; tüm kategoriler, koli/ürün görünümü ve durum filtreleri yalnızca **Gözden Geçir** ekranında açılır.
-
-### Adım Adım Kullanıcı Akışı
-
-1. **Menüden Başlatma**: Menüde **Sevkiyat Al**'ın hemen altında ayırt edici kırmızı-turuncu ikonlu **Sevkiyat Çıkar** yer alır. Taslak varsa satır sonunda sade `· Taslak` notu gösterilir.
-2. **Giriş Adımı (Barkod Okutma + Manuel Arama)**:
-   - Kullanıcı üstteki kompakt kamerayı açıp kolileri okutabilir veya arama kutusundan ürün/koli ekleyebilir; ortak barkodlu kolilerde mevcut *"Bu hangi ürünün?"* seçicisi çalışır.
-   - Her eklenen ürün grubunun başında anlık **Takım Bütünlüğü Özeti** gösterilir (ör. `Tam: 2/2 koli (×2 takım)` veya uyarı tonlu `Eksik: 1/3 koli — Koli 2 ve Koli 3 okutulmadı`).
-   - Eksik ürün satırında tek dokunuşla eksik kalan koliyi listeye eklemek için kısa **`+ Eksik Koliyi Ekle`** aksiyonu sunulur; kullanıcı barkodla da tarayabilir.
-   - Mevcut stoktan fazla adet girildiğinde satırda **`Stok yetersiz · 0'a inecek`** uyarısı belirir (eksiye düşmez).
-   - İsteğe bağlı **`+ Not`** alanında müşteri, irsaliye veya araç plakası gibi çıkış notu yazılabilir.
-3. **Gözden Geçir Adımı (Son Kontrol ve Onay)**:
-   - Üstte özet şerit: Çıkacak Ürün Sayısı, Çıkacak Koli Kalemi, Toplam Çıkacak Adet (`−N`), **Eksik Koli Uyarılı Ürün**, **0'a İnecek Koli** sayısı.
-   - Eğer herhangi bir üründe eksik koli veya dengesiz adet (ör. Koli 1'den 2 adet, Koli 2'den 1 adet) varsa üstte dikkat çekici bir **Eksik Koli Uyarısı** kutusu listeyi tek tek adlandırır ve eksik ürünleri filtreleme imkânı verir.
-   - Eğer bir kolide çıkarılacak adet mevcut stoku aşıyorsa **Stok Sınırı Uyarısı** kutusu mevcut stoktan düşülerek `0` yapılacağını belirtir (ör. `Mevcut: 2, İstenen: 5 → Düşülecek: 2, Kalan: 0`).
-   - Kullanıcı **Koli Bazlı** ve **Ürün Bazlı** görünümler arasında geçiş yapabilir; kategori ve durum filtreleriyle (`Tümü`, `Eksik / Dengesiz`, `Stok 0'a İnecek`, `Tam Takım`) kontrol edebilir.
-   - **PDF Önizle**, **PDF İndir** ve **Excel İndir** butonları tek kaynaklı güncel veriyi üretir (çıkan adet, eski stok, yeni kalan stok, takım durumu ve uyarı sütunlarıyla).
-   - Son onayda zorunlu onay kutusu işaretlenir:
-     - Her şey tamsa: *"Çıkış listesini kontrol ettim, stoktan düşülmesini onaylıyorum."*
-     - Eksik koli veya 0'a inme uyarısı varsa metin daha açık olur: *"Eksik koli / stok uyarısını gördüm, yine de listelenen ürünlerin stoktan düşülmesini onaylıyorum."*
-4. **Tamamlandı Ekranı**:
-   - Düşülen toplam koli/adet ve varsa `0`'a inen/eksik uyarılı özet gösterilir.
-   - PDF/Excel indirme, **Yeni Çıkış Başlat** ve **Tamam** aksiyonları sunulur.
+### Görsel Kimlik ve Tema
+- **Estetik Yön:** Sade, yüksek yoğunluklu endüstriyel depo paneli; kutu içinde kutu kalabalığından arındırılmış tek katmanlı yüzeyler.
+- **Renk Kullanımı:** Nötr beyaz/açık gri zemin ve ince sınır çizgileri (`slate-200`, `slate-900` koyu başlıklar); durum renkleri yalnızca anlamsal veri değerlerinde kullanılır (tamam/ekleme için zümrüt yeşili, çıkış/eksik uyarısı için gül kırmızısı, eksik koli uyarısı için kehribar/turuncu, sayım için mavi). Renk tek başına anlam taşımaz, daima metin etiketi veya işaret (`+`, `−`) eşlik eder.
+- **Tipografi ve Sayısal Hiza:** Tüm rakamlar, barkodlar ve sayaçlar eşit genişlikli (`tabular-nums` / monospace) dizilir; etiketler okunaklı küçük puntoda, sayılar belirgin kalınlıkta tek satırda yan yana yerleşir.
+- **Duyarlılık ve Dokunma Hedefleri:** Mobil ve tablette üst araç çubuğu kontrolleri en az 40px dokunma yüksekliğini korur ve taşmadan yeni satıra sığar; tablolar dar ekranlarda yatay kaydırmalıdır.
 
 ---
 
-## 3. Temel Ürün Kararları ve Gerekçeler
+## 3. Önemli Ürün Kararları ve Gerekçeler
 
-- **Ortak Oturum Altyapısını Genişletme**:
-  - *Seçilen Yaklaşım*: Mevcut `Sevkiyat Al` ve `Depo Sayım` oturum ekranı, rapor motoru ve PDF önizleme altyapısı **üçüncü mod (`OUTBOUND`)** eklenerek genişletilir.
-  - *Neden*: Kamera hızı optimizasyonu, ortak barkod seçici, taslak otomatik kaydı, Türkçe karakterli PDF üretimi ve Excel format güvenliği (metin barkod) tek yerde bakımı kolay ve tutarlı kalır.
-  - *Alternatif*: Ayrı bir çıkış ekranı kopyalamak — bakım yükünü ikiye katlar ve iyileştirmelerin ayrışmasına yol açar.
-- **Takım Bütünlüğü Hesabı (Hem Eksik Koli Hem Dengesiz Adet)**:
-  - *Seçilen Yaklaşım*: Bir üründen en az 1 koli listeye eklendiğinde, o ürünün tüm kayıtlı kolileri kontrol edilir. (1) Hiç okutulmayan/eklenmeyen koli varsa **Eksik Koli**, (2) tüm koliler ekli ama çıkış adetleri birbirine eşit değilse **Dengesiz Adet** uyarısı verilir.
-  - *Neden*: Sadece "koli var mı" kontrolü, 2 takımlık sevkiyatta Koli 1'den 2, Koli 2'den 1 adet gitmesini kaçırır; her iki kontrol birlikte gerçek eksik sevkiyat riskini yakalar.
-- **Stoktan Fazla Çıkışta Güvenli Kırpma (`0`'a İndirme)**:
-  - *Seçilen Yaklaşım*: Kullanıcının onayı doğrultusunda `newQty = Math.max(0, oldQty - requestedQty)` ve gerçek düşülen miktar `actualDeducted = oldQty - newQty` olarak hesaplanır; işlem geçmişine hem istenen hem fiilen düşülen adet net yazılır.
-  - *Neden*: Depo stoğu hiçbir zaman anlamsız negatif değerlere düşmez ve denetim geçmişi gerçeği yansıtır.
-- **Tamamen Ayrı Taslak Anahtarı ve Kayıt Geçmişi**:
-  - *Seçilen Yaklaşım*: `Sevkiyat Çıkar` kendi bağımsız taslak deposuna sahiptir; aynı anda hem yarım kalmış bir **Sevkiyat Al**, hem **Sevkiyat Çıkar**, hem **Depo Sayım** taslağı birbirini ezmeden saklanabilir.
-  - *Neden*: Gerçek depoda mal kabul sürerken acil bir sevkiyat çıkışı hazırlanabilir.
+- **Tek Tip İnce Özet Şeridi Bileşeni**
+  - *Seçilen Yaklaşım:* Büyük ikon kutulu/üç satırlı istatistik kartları yerine etiket + sayı yan yana duran ince, esnek bir şerit düzeni hem web arayüzünde hem de PDF belgelerinde kullanılacaktır.
+  - *Neden:* Kullanıcı özellikle kutucukların büyük ve uzun olmasından yakındı; dikey alanı yaklaşık %55–65 oranında geri kazandırıp ürün listelerini ve PDF tablolarını öne çıkarır.
+- **Dışa Aktarmada Barkod Güvenliği**
+  - *Seçilen Yaklaşım:* Kategori sütunu çıkarıldığında sola kayan barkod sütunu dizini yeniden hedeflenerek tüm Excel dosyalarında metin (`@`) biçimi korunacaktır.
+  - *Neden:* Uzun sayısal barkodların Excel tarafından bilimsel gösterime (`8.69E+12`) çevrilmesini önlemek.
+- **PDF'de Dinamik Yön ve Sayfa Matematiği**
+  - *Seçilen Yaklaşım:* Dikey modda sayfa genişliği daraldığı için yazı boyutları, hücre iç boşlukları, özet şeridi yerleşimi (tek satırda sığmazsa 2 satırlı ince şerit) ve sütun genişlikleri oransal olarak dikey A4'e uyarlanacak; yatay modda geniş tablo düzeni kullanılacaktır.
+  - *Alternatif:* Sadece yatay görüntüyü küçültüp dikey sayfaya basmak düşünüldü ancak yazılar gereksiz küçüleceğinden doğrudan yön bazlı yerleşim tercih edildi.
+- **İçeri Aktarma Şablonunun Korunması**
+  - *Seçilen Yaklaşım:* Örnek içeri aktarma şablonunda kategori sütunu bırakılırken, tüm dışa aktarma (rapor + genel stok Excel/CSV) çıktılarından kaldırılır.
+  - *Neden:* Yeni ürün ekleme akışı kategori eşleştirmesiyle çalışmaya devam ederken kullanıcının dışarı aldığı hiçbir raporda kategori yer almaz.
 
 ---
 
-## 4. Teknik Mimari ve Veri Stratejisi *(Teknik Referans)*
+## 4. Teknik Mimari ve Veri Stratejisi
 
+### Bileşen ve Veri Akışı Diyagramı
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│                         Üst Menü (Navbar)                            │
-│  [Sevkiyat Al · Taslak]  [Sevkiyat Çıkar · Taslak]  [Depo Sayım]     │
-└──────────────┬────────────────────────┬───────────────────┬──────────┘
-               │ SHIPMENT (yeşil)       │ OUTBOUND (kızıl)  │ COUNT (mavi)
-               ▼                        ▼                   ▼
+│                         VERİ VE HESAPLAMA                            │
+│  Ürün & Koli Stoku  ──►  Rapor Oluşturucular (Sevkiyat/Sayım/Durum)  │
+│                              │                                       │
+│            ┌─────────────────┼─────────────────┐                     │
+│            ▼                 ▼                 ▼                     │
+│   Excel / CSV Çıktısı    PDF Motoru       Canlı Önizleme / Yazdır    │
+│   (Kategori YOK,         (Yatay/Dikey     (A4 oranlı önizleme +      │
+│    barkod metin @)        A4 + ince        dinamik @page yönü)       │
+│                           özet şeridi)                               │
+└──────────────────────────────────────────────────────────────────────┘
+                               │
+                               ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│                 Ortak Oturum Ekranı (Moda Göre Tema)                 │
-│                                                                      │
-│  1. GİRİŞ ADIMI              2. GÖZDEN GEÇİR          3. TAMAMLANDI  │
-│  • Kompakt Kamera / USB      • Eksik Koli Uyarısı     • Özet & Rapor │
-│  • Arama & Ortak Barkod      • Stok 0'a İnecek Uyarısı• Yeni Oturum  │
-│  • Eksik Koli Hızlı Ekleme   • Koli / Ürün Görünümü                  │
-│  • Çıkış Notu (Opsiyonel)    • Durum & Kategori Filtre               │
-│  • Otomatik Taslak Kaydı     • Zorunlu Onay Kutusu                   │
-└──────────────┬────────────────────────┬───────────────────┬──────────┘
-               │                        │                   │
-               ▼                        ▼                   ▼
-┌─────────────────────────┐  ┌─────────────────────┐  ┌────────────────┐
-│  Oturum & Rapor Motoru  │  │ PDF Önizleme / .xlsx│  │ Yerel Depo &   │
-│  • Takım bütünlüğü      │  │ • Aynı veri kaynağı │  │ Bulut (Atomik) │
-│  • 0'a kırpma hesabı    │  │ • Eksik/Dengesiz    │  │ • OUT log kaydı│
-│  • Filtreli özet stats  │  │   durum sütunu      │  │ • Anlık senk.  │
-└─────────────────────────┘  └─────────────────────┘  └────────────────┘
+│                      DUYARLI ARAYÜZ KATMANI                          │
+│  • Ana Ekran: İnce tek satırlık tıklanabilir özet şeridi             │
+│  • Dışa Aktar Penceresi: Kategori sütunsuz Excel/CSV önizleme        │
+│  • Sevkiyat / Sayım İnceleme: Kompakt şerit + kategori sütunsuz      │
+│  • Rapor Önizleme (Sevkiyat/Sayım): Yatay/Dikey seçici + ince şerit  │
+│  • Stok Durum Raporu: Yatay/Dikey seçici + ince şerit + yazdırma     │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-### Veri Modeli ve Durum Haritalama
+### Etkileşimli Bileşen ve Durum Eşleşmesi
+- **Özet Şeridi (Tüm Ekranlar):** Ana ekranda `READY` ve `MISSING` sekmelerine geçiş yapan düğme işlevleri korunur; sevkiyat/sayım inceleme ve rapor ekranlarında mevcut istatistik verilerini doğrudan tek satırlık `etiket · değer` çiftleri halinde yansıtır.
+- **Excel / CSV Dışa Aktarma:** Hem sevkiyat/sayım/çıkış hem genel envanter (ürün özeti ve koli detay) dışa aktarımları kategori sütununu atlar; kolon genişlikleri (`!cols`) kalan sütun sayısına göre güncellenir; barkod sütunu yeni indeksine göre metin (`@`) olarak işaretlenir. *Dışa Aktar* canlı önizleme tablosu da kategori sütunu olmadan aynı yapıyı gösterir.
+- **Yatay / Dikey Yön Seçici:** `orientation: 'landscape' | 'portrait'` durumu rapor önizleme ve stok durum raporu araç çubuklarında yönetilir; varsayılan değer geniş tablolar için `landscape` olarak başlar, tek tıkla `portrait` moduna geçer. Değişiklik anında:
+  - Önizleme sayfasının maksimum genişliği ve iç boşlukları güncellenir.
+  - Yazdırma sırasında dinamik bir `<style>` kuralı (`@page { size: A4 landscape|portrait; margin: 6mm–8mm; }`) uygulanır ve yazdırma bittiğinde temizlenir.
+  - İndirilen PDF dosyası sayfa boyutlarını, ince tek satırlık özet şeridini, başlık sarma/kesme limitlerini ve sayfa başına düşen satır sayısını seçilen yöne göre hesaplar.
+- **Ekran Boyutlarına Göre Uyarlama:** Özet şeritleri ve rapor araç çubukları esnek `flex-wrap` / duyarlı sütun geçişleriyle `375px` telefon, `768px` tablet ve `1280px+` masaüstünde yatay taşma veya kesilme olmadan düzenlenir.
 
-- **Oturum Modu**: `SHIPMENT | OUTBOUND | COUNT` — her modun kendi bağımsız taslak anahtarı bulunur.
-- **Takım Bütünlüğü Analizi (Ürün Bazlı)**:
-  - `expectedKoliCount`: Ürünün kayıtlı toplam koli sayısı.
-  - `includedKoliCount`: Oturuma dahil edilmiş (adet > 0) koli sayısı.
-  - `missingPackages`: Oturumda olmayan veya adedi `0` olan kolilerin listesi (`koliId`, `name`, `koliOrder`, `liveQty`).
-  - `isQuantityBalanced`: Tüm koliler dahil ve hepsinin çıkış adedi eşit mi?
-  - `integrityStatus`: `COMPLETE` (Tam Takım) | `MISSING_BOX` (Eksik Koli) | `UNBALANCED_QTY` (Dengesiz Adet).
-- **Satır Seviyesi Çıkış Hesabı (`OUTBOUND`)**:
-  - `requestedQty`: Kullanıcının okuttuğu/girdiği çıkış adedi.
-  - `actualChange`: `Math.min(oldQty, requestedQty)` (fiilen stoktan düşülecek miktar).
-  - `newQty`: `Math.max(0, oldQty - requestedQty)`.
-  - `willClampToZero`: `requestedQty > oldQty` (uyarı bayrağı).
-  - `diff`: `newQty - oldQty` (negatif veya `0`).
-- **Etkileşimli Bileşen ve İşleyici Eşlemesi**:
-  - Menüdeki **Sevkiyat Çıkar** butonu → oturumu `OUTBOUND` modunda açar; taslak durum göstergesi anlık güncellenir.
-  - Kamera/USB barkod tarama veya arama sonucu ekleme → ilgili koliyi çıkış listesine ekler/artırır; ortak barkodda seçim penceresini açar.
-  - **`+ Eksik Koliyi Ekle`** aksiyonu → aynı ürünün okutulmamış kolisini tek dokunuşla listeye ekler (varsayılan adet: aynı ürünün diğer kolilerindeki en yüksek çıkış adediyle eşit veya `1`).
-  - **Gözden Geçir** geçişi → taslağı kaydedip tüm ürünlerin takım bütünlüğü ve stok sınırı denetimini tek seferde hesaplar; uyarı yoksa normal onay, uyarı varsa güçlendirilmiş uyarı onayı ister.
-  - **PDF Önizle / PDF İndir / Excel İndir** → aynı rapor nesnesini kullanır; PDF başlığında **Sevkiyat Çıkış Raporu** ve belirgin çıkış rengi (`rose/crimson`), eksik koli ve `0`'a inme uyarı satırları yer alır.
-  - **Onayla ve Stoktan Düş** → tüm ürünleri tek seferde atomik olarak günceller, her etkilenen koli için `'OUT'` tipinde işlem geçmişi kaydı ekler (istenen adet, fiilen düşülen adet, eski → yeni stok, varsa `Stok 0'a çekildi` ve `Eksik koli uyarısıyla onaylandı` bilgisi ile çıkış notu), taslağı temizler ve yerel + bulut depoya eşzamanlı yazar.
+### Doğrulama Kapsamı
+- Derleme ve tip kontrolü (`compile_applet` ve `lint_applet`) ile sıfır hata teyidi.
+- Tüm Excel/CSV ve PDF dışa aktarım fonksiyonlarında `Kategori` başlığı/sütunu kalmadığının ve barkod metin biçimi indekslerinin doğru sütuna baktığının doğrulanması.

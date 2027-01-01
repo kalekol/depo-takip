@@ -735,7 +735,6 @@ export function exportSessionToXLSX(report: SessionReportData): void {
       isShipment
         ? {
             'Ürün Adı': row.productName,
-            'Kategori': row.category,
             'İşlem Gören / Toplam Koli': `${row.countedKoliCount}/${row.totalKoliCount}`,
             'Mevcut Toplam Koli': row.oldTotal,
             'Gelen Adet (+)': row.diffTotal,
@@ -747,7 +746,6 @@ export function exportSessionToXLSX(report: SessionReportData): void {
         : isOutbound
         ? {
             'Ürün Adı': row.productName,
-            'Kategori': row.category,
             'Okutulan / Toplam Koli': `${row.countedKoliCount}/${row.totalKoliCount}`,
             'Mevcut Toplam': row.oldTotal,
             'İstenen Çıkış': row.totalRequestedOut ?? 0,
@@ -759,7 +757,6 @@ export function exportSessionToXLSX(report: SessionReportData): void {
           }
         : {
             'Ürün Adı': row.productName,
-            'Kategori': row.category,
             'Sayılan / Toplam Koli': `${row.countedKoliCount}/${row.totalKoliCount}`,
             'Eski Toplam Stok': row.oldTotal,
             'Yeni Sayım Toplam': row.newTotal,
@@ -774,8 +771,7 @@ export function exportSessionToXLSX(report: SessionReportData): void {
     const worksheet = XLSX.utils.json_to_sheet(sheetData);
     worksheet['!cols'] = isShipment
       ? [
-          { wch: 34 },
-          { wch: 20 },
+          { wch: 36 },
           { wch: 22 },
           { wch: 18 },
           { wch: 14 },
@@ -786,8 +782,7 @@ export function exportSessionToXLSX(report: SessionReportData): void {
         ]
       : isOutbound
       ? [
-          { wch: 32 },
-          { wch: 18 },
+          { wch: 34 },
           { wch: 20 },
           { wch: 14 },
           { wch: 14 },
@@ -798,8 +793,7 @@ export function exportSessionToXLSX(report: SessionReportData): void {
           { wch: 16 },
         ]
       : [
-          { wch: 34 },
-          { wch: 20 },
+          { wch: 36 },
           { wch: 20 },
           { wch: 16 },
           { wch: 18 },
@@ -819,7 +813,6 @@ export function exportSessionToXLSX(report: SessionReportData): void {
       isShipment
         ? {
             'Ürün Adı': row.productName,
-            'Kategori': row.category,
             'Koli Sırası': row.koliOrder,
             'Koli Adı': row.koliName,
             'Barkod': row.barcode,
@@ -832,7 +825,6 @@ export function exportSessionToXLSX(report: SessionReportData): void {
         : isOutbound
         ? {
             'Ürün Adı': row.productName,
-            'Kategori': row.category,
             'Koli Sırası': row.koliOrder,
             'Koli Adı': row.koliName,
             'Barkod': row.barcode,
@@ -845,7 +837,6 @@ export function exportSessionToXLSX(report: SessionReportData): void {
           }
         : {
             'Ürün Adı': row.productName,
-            'Kategori': row.category,
             'Koli Sırası': row.koliOrder,
             'Koli Adı': row.koliName,
             'Barkod': row.barcode,
@@ -858,10 +849,11 @@ export function exportSessionToXLSX(report: SessionReportData): void {
     );
 
     const worksheet = XLSX.utils.json_to_sheet(sheetData);
+    // Force barcode column (D / index 3) to string so Excel preserves long numbers
     if (worksheet['!ref']) {
       const range = XLSX.utils.decode_range(worksheet['!ref']);
       for (let r = range.s.r + 1; r <= range.e.r; r++) {
-        const cellAddr = XLSX.utils.encode_cell({ r, c: 4 });
+        const cellAddr = XLSX.utils.encode_cell({ r, c: 3 });
         const cell = worksheet[cellAddr];
         if (cell) {
           cell.t = 's';
@@ -872,8 +864,7 @@ export function exportSessionToXLSX(report: SessionReportData): void {
     }
     worksheet['!cols'] = isOutbound
       ? [
-          { wch: 30 },
-          { wch: 18 },
+          { wch: 32 },
           { wch: 11 },
           { wch: 24 },
           { wch: 18 },
@@ -885,8 +876,7 @@ export function exportSessionToXLSX(report: SessionReportData): void {
           { wch: 16 },
         ]
       : [
-          { wch: 30 },
-          { wch: 18 },
+          { wch: 32 },
           { wch: 11 },
           { wch: 24 },
           { wch: 18 },
@@ -922,7 +912,12 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
   return clipped + '…';
 }
 
-export function exportSessionToPDF(report: SessionReportData): void {
+export type PdfOrientation = 'landscape' | 'portrait';
+
+export function exportSessionToPDF(
+  report: SessionReportData,
+  orientation: PdfOrientation = 'landscape'
+): void {
   const isShipment = report.mode === 'SHIPMENT';
   const isOutbound = report.mode === 'OUTBOUND';
   const isProductView = report.viewMode === 'PRODUCT_SUMMARY';
@@ -936,36 +931,33 @@ export function exportSessionToPDF(report: SessionReportData): void {
   const columns: PdfColumnDef[] = isProductView
     ? isShipment
       ? [
-          { header: 'Ürün Adı', width: 0.28, align: 'left' },
-          { header: 'Kategori', width: 0.14, align: 'left' },
-          { header: 'Koli', width: 0.08, align: 'center' },
-          { header: 'Mevcut', width: 0.09, align: 'right' },
-          { header: 'Gelen (+)', width: 0.09, align: 'right' },
-          { header: 'Yeni Toplam', width: 0.1, align: 'right' },
-          { header: 'Takım (E→Y)', width: 0.12, align: 'center' },
+          { header: 'Ürün Adı', width: 0.36, align: 'left' },
+          { header: 'Koli', width: 0.1, align: 'center' },
+          { header: 'Mevcut', width: 0.1, align: 'right' },
+          { header: 'Gelen (+)', width: 0.1, align: 'right' },
+          { header: 'Yeni Toplam', width: 0.11, align: 'right' },
+          { header: 'Takım (E→Y)', width: 0.13, align: 'center' },
           { header: 'Durum', width: 0.1, align: 'center' },
         ]
       : isOutbound
       ? [
-          { header: 'Ürün Adı', width: 0.26, align: 'left' },
-          { header: 'Kategori', width: 0.13, align: 'left' },
-          { header: 'Koli', width: 0.08, align: 'center' },
-          { header: 'Mevcut', width: 0.08, align: 'right' },
-          { header: 'İstenen', width: 0.08, align: 'right' },
-          { header: 'Düşülen (−)', width: 0.09, align: 'right' },
-          { header: 'Kalan', width: 0.07, align: 'right' },
-          { header: 'Takım (E→Y)', width: 0.1, align: 'center' },
+          { header: 'Ürün Adı', width: 0.33, align: 'left' },
+          { header: 'Koli', width: 0.09, align: 'center' },
+          { header: 'Mevcut', width: 0.09, align: 'right' },
+          { header: 'İstenen', width: 0.09, align: 'right' },
+          { header: 'Düşülen (−)', width: 0.1, align: 'right' },
+          { header: 'Kalan', width: 0.08, align: 'right' },
+          { header: 'Takım (E→Y)', width: 0.11, align: 'center' },
           { header: 'Durum', width: 0.11, align: 'center' },
         ]
       : [
-          { header: 'Ürün Adı', width: 0.26, align: 'left' },
-          { header: 'Kategori', width: 0.13, align: 'left' },
-          { header: 'Sayılan Koli', width: 0.09, align: 'center' },
-          { header: 'Eski Stok', width: 0.08, align: 'right' },
-          { header: 'Yeni Sayım', width: 0.09, align: 'right' },
-          { header: 'Fark', width: 0.08, align: 'right' },
-          { header: 'Takım (E→Y)', width: 0.11, align: 'center' },
-          { header: 'Takım Fark', width: 0.07, align: 'right' },
+          { header: 'Ürün Adı', width: 0.33, align: 'left' },
+          { header: 'Sayılan Koli', width: 0.1, align: 'center' },
+          { header: 'Eski Stok', width: 0.09, align: 'right' },
+          { header: 'Yeni Sayım', width: 0.1, align: 'right' },
+          { header: 'Fark', width: 0.09, align: 'right' },
+          { header: 'Takım (E→Y)', width: 0.12, align: 'center' },
+          { header: 'Takım Fark', width: 0.08, align: 'right' },
           { header: 'Durum', width: 0.09, align: 'center' },
         ]
     : isShipment
@@ -1014,7 +1006,6 @@ export function exportSessionToPDF(report: SessionReportData): void {
           ? {
               cells: [
                 row.productName,
-                row.category,
                 `${row.countedKoliCount}/${row.totalKoliCount}`,
                 String(row.oldTotal),
                 row.diffTotal > 0 ? `+${row.diffTotal}` : '0',
@@ -1022,7 +1013,7 @@ export function exportSessionToPDF(report: SessionReportData): void {
                 `${row.oldCompleteSets} → ${row.newCompleteSets}`,
                 row.statusText,
               ],
-              highlightCol: 4,
+              highlightCol: 3,
               highlightColor: row.diffTotal > 0 ? '#059669' : '#64748B',
               muted: row.countedKoliCount === 0,
             }
@@ -1030,7 +1021,6 @@ export function exportSessionToPDF(report: SessionReportData): void {
           ? {
               cells: [
                 row.productName,
-                row.category,
                 `${row.countedKoliCount}/${row.totalKoliCount}`,
                 String(row.oldTotal),
                 String(row.totalRequestedOut ?? 0),
@@ -1039,14 +1029,13 @@ export function exportSessionToPDF(report: SessionReportData): void {
                 `${row.oldCompleteSets} → ${row.newCompleteSets}`,
                 row.statusText,
               ],
-              highlightCol: 5,
+              highlightCol: 4,
               highlightColor: row.totalActualOut ? '#E11D48' : '#64748B',
               muted: row.countedKoliCount === 0,
             }
           : {
               cells: [
                 row.productName,
-                row.category,
                 `${row.countedKoliCount}/${row.totalKoliCount}`,
                 String(row.oldTotal),
                 row.countedKoliCount > 0 ? String(row.newTotal) : '-',
@@ -1055,7 +1044,7 @@ export function exportSessionToPDF(report: SessionReportData): void {
                 row.countedKoliCount > 0 ? formatSigned(row.setDiff) : '-',
                 row.statusText,
               ],
-              highlightCol: 5,
+              highlightCol: 4,
               highlightColor:
                 row.diffTotal > 0
                   ? '#059669'
@@ -1125,13 +1114,16 @@ export function exportSessionToPDF(report: SessionReportData): void {
             }
       );
 
-  const PAGE_W = 1654;
-  const PAGE_H = 1170;
-  const MARGIN_X = 64;
+  const isPortrait = orientation === 'portrait';
+  const PAGE_W = isPortrait ? 1170 : 1654;
+  const PAGE_H = isPortrait ? 1654 : 1170;
+  const MM_W = isPortrait ? 210 : 297;
+  const MM_H = isPortrait ? 297 : 210;
+  const MARGIN_X = isPortrait ? 44 : 58;
   const TABLE_W = PAGE_W - MARGIN_X * 2;
-  const FOOTER_Y = PAGE_H - 42;
-  const HEADER_ROW_H = 44;
-  const BODY_ROW_H = 42;
+  const FOOTER_Y = PAGE_H - 36;
+  const HEADER_ROW_H = isPortrait ? 38 : 40;
+  const BODY_ROW_H = isPortrait ? 36 : 38;
   const FONT_FAMILY =
     'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
   const MONO_FAMILY =
@@ -1141,7 +1133,7 @@ export function exportSessionToPDF(report: SessionReportData): void {
     ? [
         { label: 'Etkilenen Ürün', value: `${report.stats.affectedProductCount}` },
         { label: 'Etkilenen Koli', value: `${report.stats.affectedPackageCount}` },
-        { label: 'Toplam Gelen Adet', value: `+${report.stats.totalIncomingUnits}` },
+        { label: 'Toplam Gelen', value: `+${report.stats.totalIncomingUnits}` },
         { label: 'Görünüm', value: isProductView ? 'Ürün Bazlı' : 'Koli Bazlı' },
       ]
     : isOutbound
@@ -1149,13 +1141,13 @@ export function exportSessionToPDF(report: SessionReportData): void {
         { label: 'Çıkacak Ürün', value: `${report.stats.affectedProductCount}` },
         { label: 'Çıkacak Koli', value: `${report.stats.affectedPackageCount}` },
         { label: 'Fiili Düşüş', value: `−${report.stats.totalOutgoingUnits}` },
-        { label: 'Eksik / Dengesiz Ürün', value: `${report.stats.incompleteProductCount}` },
-        { label: "0'a İnecek Koli", value: `${report.stats.clampedBoxCount}` },
+        { label: 'Eksik / Dengesiz', value: `${report.stats.incompleteProductCount}` },
+        { label: "0'a İnecek", value: `${report.stats.clampedBoxCount}` },
       ]
     : [
         { label: 'Sayılan Koli', value: `${report.stats.affectedPackageCount}` },
         { label: 'Fazla (+)', value: `${report.stats.surplusBoxCount}` },
-        { label: 'Eksik (-)', value: `${report.stats.shortageBoxCount}` },
+        { label: 'Eksik (−)', value: `${report.stats.shortageBoxCount}` },
         { label: 'Eşit (0)', value: `${report.stats.equalBoxCount}` },
         { label: 'Net Fark', value: formatSigned(report.stats.netDiffUnits) },
       ];
@@ -1163,10 +1155,16 @@ export function exportSessionToPDF(report: SessionReportData): void {
   const hasOutboundWarning =
     isOutbound &&
     (report.stats.incompleteProductCount > 0 || report.stats.clampedBoxCount > 0);
+  const stripRowsCount = isPortrait && summaryItems.length > 4 ? 2 : 1;
+  const STRIP_H = stripRowsCount === 2 ? 72 : 42;
   const FIRST_PAGE_TABLE_TOP =
-    254 + (report.note ? 44 : 0) + (hasOutboundWarning ? 46 : 0);
-  const NEXT_PAGE_TABLE_TOP = 132;
-  const MAX_TABLE_BOTTOM = PAGE_H - 76;
+    (isPortrait ? 114 : 112) +
+    (report.note ? 42 : 0) +
+    (hasOutboundWarning ? 42 : 0) +
+    STRIP_H +
+    18;
+  const NEXT_PAGE_TABLE_TOP = 92;
+  const MAX_TABLE_BOTTOM = PAGE_H - 64;
 
   const page1RowsCap = Math.max(
     1,
@@ -1192,7 +1190,7 @@ export function exportSessionToPDF(report: SessionReportData): void {
 
   const totalPages = chunks.length;
   const pdf = new jsPDF({
-    orientation: 'landscape',
+    orientation,
     unit: 'mm',
     format: 'a4',
     compress: true,
@@ -1208,126 +1206,151 @@ export function exportSessionToPDF(report: SessionReportData): void {
   const filterLabel = getSessionFilterLabel(report.filter, report.mode);
 
   chunks.forEach((pageRows, pageIndex) => {
-    if (pageIndex > 0) pdf.addPage('a4', 'landscape');
+    if (pageIndex > 0) pdf.addPage('a4', orientation);
 
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, PAGE_W, PAGE_H);
 
     ctx.fillStyle = accentHex;
-    ctx.fillRect(0, 0, PAGE_W, 10);
+    ctx.fillRect(0, 0, PAGE_W, 8);
 
     if (pageIndex === 0) {
       ctx.fillStyle = '#0F172A';
-      ctx.font = `700 32px ${FONT_FAMILY}`;
+      ctx.font = `700 ${isPortrait ? 26 : 30}px ${FONT_FAMILY}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(titleText, MARGIN_X, 42);
+      ctx.fillText(titleText, MARGIN_X, 34);
 
       ctx.fillStyle = '#475569';
-      ctx.font = `500 18px ${FONT_FAMILY}`;
+      ctx.font = `500 ${isPortrait ? 14 : 16}px ${FONT_FAMILY}`;
       ctx.textAlign = 'right';
-      ctx.fillText(`Tarih: ${formattedDate}`, PAGE_W - MARGIN_X, 44);
-      ctx.font = `400 16px ${FONT_FAMILY}`;
+      ctx.fillText(`Tarih: ${formattedDate}`, PAGE_W - MARGIN_X, 36);
+      ctx.font = `400 ${isPortrait ? 13 : 15}px ${FONT_FAMILY}`;
       ctx.fillStyle = '#64748B';
       ctx.fillText(
         `${isProductView ? 'Ürün Bazlı' : 'Koli Bazlı'} · ${filterLabel}`,
         PAGE_W - MARGIN_X,
-        72
+        60
       );
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#475569';
-      ctx.font = `400 17px ${FONT_FAMILY}`;
+      ctx.font = `400 ${isPortrait ? 13 : 15}px ${FONT_FAMILY}`;
+      const descText = isShipment
+        ? 'Onay sonrasında gelen adetler mevcut stoka eklenecektir.'
+        : isOutbound
+        ? 'Onay sonrasında listelenen adetler stoktan düşülecektir; yetersiz stok 0 yapılır.'
+        : 'Onay sonrasında sayılan kolilerin stoku yeni sayıma güncellenecektir; sayılmayanlar değişmez.';
       ctx.fillText(
-        isShipment
-          ? 'Onay sonrasında gelen adetler mevcut stoka eklenecektir.'
-          : isOutbound
-          ? 'Onay sonrasında listelenen adetler stoktan düşülecektir; stoku yetersiz koliler 0 olarak güncellenir.'
-          : 'Onay sonrasında sayılan kolilerin stoku yeni sayım değerine güncellenecektir; sayılmayanlar değişmez.',
+        truncateText(ctx, descText, TABLE_W - (isPortrait ? 250 : 320)),
         MARGIN_X,
-        84
+        70
       );
 
-      let cursorY = 126;
+      let cursorY = isPortrait ? 110 : 108;
       if (report.note) {
         ctx.fillStyle = '#F8FAFC';
         ctx.strokeStyle = '#E2E8F0';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(MARGIN_X, cursorY, TABLE_W, 38);
-        ctx.strokeRect(MARGIN_X, cursorY, TABLE_W, 38);
+        ctx.lineWidth = 1;
+        ctx.fillRect(MARGIN_X, cursorY, TABLE_W, 34);
+        ctx.strokeRect(MARGIN_X, cursorY, TABLE_W, 34);
         ctx.fillStyle = '#334155';
-        ctx.font = `600 16px ${FONT_FAMILY}`;
-        ctx.fillText('Belge / Not:', MARGIN_X + 16, cursorY + 10);
-        ctx.font = `400 16px ${FONT_FAMILY}`;
+        ctx.font = `600 13px ${FONT_FAMILY}`;
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Belge / Not:', MARGIN_X + 12, cursorY + 17);
+        ctx.font = `400 13px ${FONT_FAMILY}`;
         ctx.fillText(
-          truncateText(ctx, report.note, TABLE_W - 150),
-          MARGIN_X + 122,
-          cursorY + 10
+          truncateText(ctx, report.note, TABLE_W - 130),
+          MARGIN_X + 104,
+          cursorY + 17
         );
-        cursorY += 46;
+        cursorY += 42;
       }
 
       if (hasOutboundWarning) {
         ctx.fillStyle = '#FFF7ED';
         ctx.strokeStyle = '#FDBA74';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(MARGIN_X, cursorY, TABLE_W, 38);
-        ctx.strokeRect(MARGIN_X, cursorY, TABLE_W, 38);
+        ctx.lineWidth = 1;
+        ctx.fillRect(MARGIN_X, cursorY, TABLE_W, 34);
+        ctx.strokeRect(MARGIN_X, cursorY, TABLE_W, 34);
         ctx.fillStyle = '#9A3412';
-        ctx.font = `600 15px ${FONT_FAMILY}`;
+        ctx.font = `600 13px ${FONT_FAMILY}`;
+        ctx.textBaseline = 'middle';
         const warnParts: string[] = [];
         if (report.stats.incompleteProductCount > 0) {
           warnParts.push(
-            `${report.stats.incompleteProductCount} üründe eksik koli veya dengesiz adet uyarısı var`
+            `${report.stats.incompleteProductCount} üründe eksik koli / dengesiz adet`
           );
         }
         if (report.stats.clampedBoxCount > 0) {
-          warnParts.push(
-            `${report.stats.clampedBoxCount} kolide mevcut stok yetersiz olduğu için stok 0'a inecek`
-          );
+          warnParts.push(`${report.stats.clampedBoxCount} koli 0'a inecek`);
         }
         ctx.fillText(
-          truncateText(ctx, `Uyarı: ${warnParts.join(' · ')}`, TABLE_W - 32),
-          MARGIN_X + 16,
-          cursorY + 11
+          truncateText(ctx, `Uyarı: ${warnParts.join(' · ')}`, TABLE_W - 24),
+          MARGIN_X + 12,
+          cursorY + 17
         );
-        cursorY += 46;
+        cursorY += 42;
       }
 
-      const cardGap = 16;
-      const cardW = (TABLE_W - cardGap * (summaryItems.length - 1)) / summaryItems.length;
-      const cardH = 80;
-      summaryItems.forEach((item, idx) => {
-        const cx = MARGIN_X + idx * (cardW + cardGap);
-        ctx.fillStyle = '#F8FAFC';
+      // Thin single-line inline summary strip (wraps cleanly into 2 rows only for 5 items in portrait)
+      ctx.fillStyle = '#F8FAFC';
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 1;
+      ctx.fillRect(MARGIN_X, cursorY, TABLE_W, STRIP_H);
+      ctx.strokeRect(MARGIN_X, cursorY, TABLE_W, STRIP_H);
+
+      const perRow = stripRowsCount === 2 ? Math.ceil(summaryItems.length / 2) : summaryItems.length;
+      const cellW = TABLE_W / perRow;
+      const rowH = STRIP_H / stripRowsCount;
+
+      if (stripRowsCount === 2) {
         ctx.strokeStyle = '#E2E8F0';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(cx, cursorY, cardW, cardH);
-        ctx.strokeRect(cx, cursorY, cardW, cardH);
+        ctx.beginPath();
+        ctx.moveTo(MARGIN_X, cursorY + rowH);
+        ctx.lineTo(MARGIN_X + TABLE_W, cursorY + rowH);
+        ctx.stroke();
+      }
 
-        ctx.fillStyle = '#64748B';
-        ctx.font = `600 15px ${FONT_FAMILY}`;
+      summaryItems.forEach((item, idx) => {
+        const rIdx = Math.floor(idx / perRow);
+        const cIdx = idx % perRow;
+        const cx = MARGIN_X + cIdx * cellW;
+        const cy = cursorY + rIdx * rowH;
+
+        if (cIdx > 0) {
+          ctx.strokeStyle = '#E2E8F0';
+          ctx.beginPath();
+          ctx.moveTo(cx, cy + 7);
+          ctx.lineTo(cx, cy + rowH - 7);
+          ctx.stroke();
+        }
+
+        ctx.textBaseline = 'middle';
         ctx.textAlign = 'left';
-        ctx.fillText(item.label, cx + 18, cursorY + 16);
+        ctx.fillStyle = '#64748B';
+        ctx.font = `500 ${isPortrait ? 12 : 13}px ${FONT_FAMILY}`;
+        ctx.fillText(truncateText(ctx, item.label, cellW * 0.62), cx + 14, cy + rowH / 2);
 
+        ctx.textAlign = 'right';
         ctx.fillStyle = idx === summaryItems.length - 1 ? accentHex : '#0F172A';
-        ctx.font = `700 26px ${MONO_FAMILY}`;
-        ctx.fillText(item.value, cx + 18, cursorY + 42);
+        ctx.font = `700 ${isPortrait ? 15 : 16}px ${MONO_FAMILY}`;
+        ctx.fillText(item.value, cx + cellW - 14, cy + rowH / 2);
       });
     } else {
       ctx.fillStyle = '#0F172A';
-      ctx.font = `700 24px ${FONT_FAMILY}`;
+      ctx.font = `700 ${isPortrait ? 20 : 22}px ${FONT_FAMILY}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(`${titleText} (Devam)`, MARGIN_X, 42);
+      ctx.fillText(`${titleText} (Devam)`, MARGIN_X, 34);
 
       ctx.fillStyle = '#64748B';
-      ctx.font = `400 16px ${FONT_FAMILY}`;
+      ctx.font = `400 ${isPortrait ? 13 : 14}px ${FONT_FAMILY}`;
       ctx.textAlign = 'right';
       ctx.fillText(
         `${formattedDate} · ${isProductView ? 'Ürün Bazlı' : 'Koli Bazlı'}`,
         PAGE_W - MARGIN_X,
-        48
+        38
       );
     }
 
@@ -1335,14 +1358,14 @@ export function exportSessionToPDF(report: SessionReportData): void {
     ctx.fillStyle = '#0F172A';
     ctx.fillRect(MARGIN_X, y, TABLE_W, HEADER_ROW_H);
 
-    ctx.font = `600 16px ${FONT_FAMILY}`;
+    ctx.font = `600 ${isPortrait ? 12 : 14}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#FFFFFF';
     ctx.textBaseline = 'middle';
 
     let x = MARGIN_X;
+    const pad = isPortrait ? 8 : 11;
     columns.forEach((col) => {
       const colW = col.width * TABLE_W;
-      const pad = 12;
       ctx.textAlign = col.align;
       const textX =
         col.align === 'left'
@@ -1358,14 +1381,14 @@ export function exportSessionToPDF(report: SessionReportData): void {
 
     if (pageRows.length === 0) {
       ctx.fillStyle = '#F8FAFC';
-      ctx.fillRect(MARGIN_X, y, TABLE_W, 90);
+      ctx.fillRect(MARGIN_X, y, TABLE_W, 84);
       ctx.strokeStyle = '#E2E8F0';
       ctx.lineWidth = 1;
-      ctx.strokeRect(MARGIN_X, y, TABLE_W, 90);
+      ctx.strokeRect(MARGIN_X, y, TABLE_W, 84);
       ctx.fillStyle = '#64748B';
-      ctx.font = `500 18px ${FONT_FAMILY}`;
+      ctx.font = `500 ${isPortrait ? 14 : 16}px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText('Seçilen filtreye uygun kayıt bulunamadı.', PAGE_W / 2, y + 45);
+      ctx.fillText('Seçilen filtreye uygun kayıt bulunamadı.', PAGE_W / 2, y + 42);
     } else {
       pageRows.forEach((row, rIdx) => {
         ctx.fillStyle = rIdx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
@@ -1381,11 +1404,11 @@ export function exportSessionToPDF(report: SessionReportData): void {
         let cellX = MARGIN_X;
         columns.forEach((col, cIdx) => {
           const colW = col.width * TABLE_W;
-          const pad = 12;
           const isNumericCol = col.align === 'right' || col.header === 'Barkod';
+          const fontSize = isPortrait ? 12 : 14;
           ctx.font = isNumericCol
-            ? `${cIdx === row.highlightCol ? '700' : '500'} 15px ${MONO_FAMILY}`
-            : `${cIdx === 0 ? '600' : '400'} 15px ${FONT_FAMILY}`;
+            ? `${cIdx === row.highlightCol ? '700' : '500'} ${fontSize}px ${MONO_FAMILY}`
+            : `${cIdx === 0 ? '600' : '400'} ${fontSize}px ${FONT_FAMILY}`;
 
           if (cIdx === row.highlightCol && row.highlightColor) {
             ctx.fillStyle = row.highlightColor;
@@ -1421,32 +1444,33 @@ export function exportSessionToPDF(report: SessionReportData): void {
       MARGIN_X,
       pageIndex === 0 ? FIRST_PAGE_TABLE_TOP : NEXT_PAGE_TABLE_TOP,
       TABLE_W,
-      Math.max(HEADER_ROW_H + 42, y - (pageIndex === 0 ? FIRST_PAGE_TABLE_TOP : NEXT_PAGE_TABLE_TOP))
+      Math.max(HEADER_ROW_H + 38, y - (pageIndex === 0 ? FIRST_PAGE_TABLE_TOP : NEXT_PAGE_TABLE_TOP))
     );
 
     ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(MARGIN_X, FOOTER_Y - 18);
-    ctx.lineTo(PAGE_W - MARGIN_X, FOOTER_Y - 18);
+    ctx.moveTo(MARGIN_X, FOOTER_Y - 16);
+    ctx.lineTo(PAGE_W - MARGIN_X, FOOTER_Y - 16);
     ctx.stroke();
 
     ctx.fillStyle = '#64748B';
-    ctx.font = `400 14px ${FONT_FAMILY}`;
+    ctx.font = `400 ${isPortrait ? 12 : 13}px ${FONT_FAMILY}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText('Koli & Depo Takip Sistemi', MARGIN_X, FOOTER_Y);
 
     ctx.textAlign = 'right';
-    ctx.font = `500 14px ${MONO_FAMILY}`;
+    ctx.font = `500 ${isPortrait ? 12 : 13}px ${MONO_FAMILY}`;
     ctx.fillText(`Sayfa ${pageIndex + 1} / ${totalPages}`, PAGE_W - MARGIN_X, FOOTER_Y);
 
     const imgData = canvas.toDataURL('image/jpeg', 0.92);
-    pdf.addImage(imgData, 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
+    pdf.addImage(imgData, 'JPEG', 0, 0, MM_W, MM_H, undefined, 'FAST');
   });
 
   const modeSlug = isShipment ? 'Sevkiyat_Al' : isOutbound ? 'Sevkiyat_Cikis' : 'Depo_Sayim';
   const viewSlug = isProductView ? 'Urun_Bazli' : 'Koli_Bazli';
+  const orientSlug = isPortrait ? 'Dikey' : 'Yatay';
   const dateSlug = getFileDateSlug(report.generatedAt);
-  pdf.save(`${modeSlug}_${viewSlug}_${dateSlug}.pdf`);
+  pdf.save(`${modeSlug}_${viewSlug}_${orientSlug}_${dateSlug}.pdf`);
 }
