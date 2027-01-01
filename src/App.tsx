@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Product, PackageItem, StockLogItem, ScanActionType } from './types';
 import {
   loadProductsFromStorage,
@@ -24,6 +24,15 @@ import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { ExportModal } from './components/ExportModal';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { DeleteManagerModal } from './components/DeleteManagerModal';
+import { StockSessionModal } from './components/StockSessionModal';
+import {
+  SessionMode,
+  SessionDraft,
+  SessionReportData,
+  hasActiveDraft,
+  makeEntryKey,
+  formatSigned,
+} from './lib/stockSession';
 import { syncToFirebase, stokDokumanRef } from './lib/firebase';
 import { onSnapshot } from 'firebase/firestore';
 import {
@@ -83,6 +92,13 @@ export default function App() {
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [isExcelImportOpen, setIsExcelImportOpen] = useState<boolean>(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
+  const [activeSessionMode, setActiveSessionMode] = useState<SessionMode | null>(null);
+  const [hasShipmentDraft, setHasShipmentDraft] = useState<boolean>(() =>
+    hasActiveDraft('SHIPMENT')
+  );
+  const [hasCountDraft, setHasCountDraft] = useState<boolean>(() =>
+    hasActiveDraft('COUNT')
+  );
   const [storedCategories, setStoredCategories] = useState(() => loadCategoriesFromStorage());
 
   // Selected items for Modals
@@ -108,12 +124,32 @@ export default function App() {
           const remoteProducts = bulutData.products || [];
           const remoteLogs = bulutData.logs || [];
 
-          if (JSON.stringify(productsRef.current) !== JSON.stringify(remoteProducts)) {
+          const isSameProducts =
+            productsRef.current.length === remoteProducts.length &&
+            (remoteProducts.length === 0 ||
+              (productsRef.current[0]?.id === remoteProducts[0]?.id &&
+                productsRef.current[productsRef.current.length - 1]?.id ===
+                  remoteProducts[remoteProducts.length - 1]?.id &&
+                productsRef.current[0]?.updatedAt === remoteProducts[0]?.updatedAt &&
+                productsRef.current[productsRef.current.length - 1]?.updatedAt ===
+                  remoteProducts[remoteProducts.length - 1]?.updatedAt &&
+                JSON.stringify(productsRef.current) === JSON.stringify(remoteProducts)));
+
+          if (!isSameProducts) {
             setProducts(remoteProducts);
             saveProductsToStorage(remoteProducts);
           }
 
-          if (JSON.stringify(logsRef.current) !== JSON.stringify(remoteLogs)) {
+          const isSameLogs =
+            logsRef.current.length === remoteLogs.length &&
+            (remoteLogs.length === 0 ||
+              (logsRef.current[0]?.id === remoteLogs[0]?.id &&
+                logsRef.current[logsRef.current.length - 1]?.id ===
+                  remoteLogs[remoteLogs.length - 1]?.id &&
+                logsRef.current[0]?.timestamp === remoteLogs[0]?.timestamp &&
+                JSON.stringify(logsRef.current) === JSON.stringify(remoteLogs)));
+
+          if (!isSameLogs) {
             setLogs(remoteLogs);
             saveLogsToStorage(remoteLogs);
           }
@@ -594,7 +630,7 @@ export default function App() {
     persistProductsAndLogs(nextProducts, nextLogs);
   };
 
-  // Atomically delete selected packages from a product (re-indexing remaining boxes or deleting the whole product if none remain)
+  // Atomically delete selected packages from a product (re-indexing remaining boxes or deleting the product if none remain)
   const handleDeletePackages = (productId: string, koliIds: string[]) => {
     const product = productsRef.current.find((p) => p.id === productId);
     if (!product) return;
@@ -660,9 +696,110 @@ export default function App() {
     persistProductsAndLogs(nextProducts, nextLogs);
   };
 
-  // Delete product and all its packages (used by ProductCard / AddProductModal)
+  // Delete product and all its packages
   const handleDeleteProduct = (product: Product) => {
     handleDeleteProducts([product.id], 'Ürün Silindi');
+  };
+
+  // Refresh menu draft indicators for Sevkiyat Al & Depo Sayım
+  const refreshDraftFlags = useCallback(() => {
+    setHasShipmentDraft(hasActiveDraft('SHIPMENT'));
+    setHasCountDraft(hasActiveDraft('COUNT'));
+  }, []);
+
+  // Atomically commit Sevkiyat Al (IN) or Depo Sayım (SET_ADJUST) session
+  const handleCommitStockSession = (
+    mode: SessionMode,
+    draft: SessionDraft,
+    _report: SessionReportData
+  ) => {
+    const nowIso = new Date().toISOString();
+    const trimmedNote = draft.note.trim();
+    const newLogs: StockLogItem[] = [];
+    const updatedPackageMap = new Map<string, PackageItem>();
+    const updatedProductMap = new Map<string, Product>();
+
+    const nextProducts = productsRef.current.map((prod) => {
+      let prodChanged = false;
+
+      const nextPackages = prod.packages.map((pkg) => {
+        const entry = draft.entries[makeEntryKey(prod.id, pkg.koliId)];
+        if (!entry) return pkg;
+
+        const oldQty = pkg.quantity;
+        const enteredQty = Math.max(0, Math.floor(entry.qty));
+        const source: 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL' = 'MANUAL';
+
+        if (mode === 'SHIPMENT') {
+          if (enteredQty <= 0) return pkg;
+          const newQty = oldQty + enteredQty;
+          prodChanged = true;
+          const updatedPkg: PackageItem = { ...pkg, quantity: newQty };
+          updatedPackageMap.set(makeEntryKey(prod.id, pkg.koliId), updatedPkg);
+          newLogs.push(
+            createLogItem(
+              prod,
+              updatedPkg,
+              'IN',
+              enteredQty,
+              oldQty,
+              newQty,
+              trimmedNote ? `Sevkiyat Al · ${trimmedNote}` : 'Sevkiyat Al',
+              source
+            )
+          );
+          return updatedPkg;
+        }
+
+        // COUNT mode: replace stock with counted quantity; uncounted stay untouched
+        const diff = enteredQty - oldQty;
+        if (diff === 0) return pkg;
+
+        prodChanged = true;
+        const updatedPkg: PackageItem = { ...pkg, quantity: enteredQty };
+        updatedPackageMap.set(makeEntryKey(prod.id, pkg.koliId), updatedPkg);
+        const baseReason = `Depo Sayım (${oldQty} → ${enteredQty}, Fark: ${formatSigned(diff)})`;
+        newLogs.push(
+          createLogItem(
+            prod,
+            updatedPkg,
+            'SET_ADJUST',
+            diff,
+            oldQty,
+            enteredQty,
+            trimmedNote ? `${baseReason} · ${trimmedNote}` : baseReason,
+            source
+          )
+        );
+        return updatedPkg;
+      });
+
+      if (!prodChanged) return prod;
+      const updatedProd: Product = {
+        ...prod,
+        packages: nextPackages,
+        updatedAt: nowIso,
+      };
+      updatedProductMap.set(prod.id, updatedProd);
+      return updatedProd;
+    });
+
+    if (newLogs.length > 0) {
+      const nextLogs = [...newLogs.reverse(), ...logsRef.current].slice(0, 500);
+      persistProductsAndLogs(nextProducts, nextLogs);
+
+      if (selectedProduct && updatedProductMap.has(selectedProduct.id)) {
+        setSelectedProduct(updatedProductMap.get(selectedProduct.id) || null);
+        if (selectedPackage) {
+          const pkgKey = makeEntryKey(selectedProduct.id, selectedPackage.koliId);
+          if (updatedPackageMap.has(pkgKey)) {
+            setSelectedPackage(updatedPackageMap.get(pkgKey) || null);
+          }
+        }
+      }
+    }
+
+    refreshDraftFlags();
   };
 
   // Export CSV Modal
@@ -895,6 +1032,10 @@ export default function App() {
           setIsAddModalOpen(true);
         }}
         onOpenDeleteManager={() => setIsDeleteModalOpen(true)}
+        onOpenShipment={() => setActiveSessionMode('SHIPMENT')}
+        onOpenStockCount={() => setActiveSessionMode('COUNT')}
+        hasShipmentDraft={hasShipmentDraft}
+        hasCountDraft={hasCountDraft}
         onOpenHistory={() => setIsHistoryOpen(true)}
         onExportCSV={handleExportCSV}
         onOpenPrintLabels={() => {
@@ -1867,111 +2008,144 @@ export default function App() {
         </div>
       </footer>
 
-      {/* MODALS */}
+      {/* MODALS (conditionally mounted for fast startup and low idle memory) */}
       {/* 1. Quick Barcode Scanner Modal (iOS Camera & USB/Laser) */}
-      <QuickScanModal
-        isOpen={isQuickScanOpen}
-        onClose={() => setIsQuickScanOpen(false)}
-        products={products}
-        onScanAction={handleScanAction}
-        onReassignSharedScan={handleReassignSharedScan}
-        onUndoScan={handleUndoScan}
-        onAssignBarcodeToPackage={handleAssignBarcodeToPackage}
-        onOpenAddProductWithBarcode={(barcode) => {
-          setEditingProduct(null);
-          setInitialBarcodeForAdd(barcode);
-          setIsAddModalOpen(true);
-        }}
-        onOpenEditProduct={(prod) => {
-          setEditingProduct(prod);
-          setIsAddModalOpen(true);
-        }}
-        onOpenStockAdjust={(prod, pkg) => {
-          setSelectedProduct(prod);
-          setSelectedPackage(pkg);
-          setIsAdjustModalOpen(true);
-        }}
-      />
+      {isQuickScanOpen && (
+        <QuickScanModal
+          isOpen={true}
+          onClose={() => setIsQuickScanOpen(false)}
+          products={products}
+          onScanAction={handleScanAction}
+          onReassignSharedScan={handleReassignSharedScan}
+          onUndoScan={handleUndoScan}
+          onAssignBarcodeToPackage={handleAssignBarcodeToPackage}
+          onOpenAddProductWithBarcode={(barcode) => {
+            setEditingProduct(null);
+            setInitialBarcodeForAdd(barcode);
+            setIsAddModalOpen(true);
+          }}
+          onOpenEditProduct={(prod) => {
+            setEditingProduct(prod);
+            setIsAddModalOpen(true);
+          }}
+          onOpenStockAdjust={(prod, pkg) => {
+            setSelectedProduct(prod);
+            setSelectedPackage(pkg);
+            setIsAdjustModalOpen(true);
+          }}
+        />
+      )}
 
       {/* 2. Barcode & Label Print Modal */}
-      <BarcodePrintModal
-        isOpen={isPrintModalOpen}
-        onClose={() => setIsPrintModalOpen(false)}
-        products={products}
-        selectedProduct={liveSelectedProduct}
-        selectedPackage={selectedPackage}
-      />
+      {isPrintModalOpen && (
+        <BarcodePrintModal
+          isOpen={true}
+          onClose={() => setIsPrintModalOpen(false)}
+          products={products}
+          selectedProduct={liveSelectedProduct}
+          selectedPackage={selectedPackage}
+        />
+      )}
 
       {/* 3. Add / Edit Furniture Product Modal */}
-      <AddProductModal
-        isOpen={isAddModalOpen}
-        onClose={() => {
-          setIsAddModalOpen(false);
-          setEditingProduct(null);
-          setInitialBarcodeForAdd(null);
-        }}
-        onSave={handleSaveProduct}
-        onDelete={handleDeleteProduct}
-        editingProduct={editingProduct}
-        initialBarcode={initialBarcodeForAdd}
-        existingProducts={products}
-      />
+      {isAddModalOpen && (
+        <AddProductModal
+          isOpen={true}
+          onClose={() => {
+            setIsAddModalOpen(false);
+            setEditingProduct(null);
+            setInitialBarcodeForAdd(null);
+          }}
+          onSave={handleSaveProduct}
+          onDelete={handleDeleteProduct}
+          editingProduct={editingProduct}
+          initialBarcode={initialBarcodeForAdd}
+          existingProducts={products}
+        />
+      )}
 
       {/* 4. Manual Stock Adjust Modal */}
-      <StockAdjustModal
-        isOpen={isAdjustModalOpen}
-        onClose={() => {
-          setIsAdjustModalOpen(false);
-          setSelectedProduct(null);
-          setSelectedPackage(null);
-        }}
-        product={liveSelectedProduct}
-        selectedPackage={selectedPackage}
-        onConfirmAdjustment={handleConfirmAdjustment}
-      />
+      {isAdjustModalOpen && (
+        <StockAdjustModal
+          isOpen={true}
+          onClose={() => {
+            setIsAdjustModalOpen(false);
+            setSelectedProduct(null);
+            setSelectedPackage(null);
+          }}
+          product={liveSelectedProduct}
+          selectedPackage={selectedPackage}
+          onConfirmAdjustment={handleConfirmAdjustment}
+        />
+      )}
 
       {/* 5. Scan & Stock Activity History Modal */}
-      <StockHistoryModal
-        isOpen={isHistoryOpen}
-        onClose={() => setIsHistoryOpen(false)}
-        logs={logs}
-        onClearHistory={() => {
-          persistLogs([]);
-        }}
-      />
+      {isHistoryOpen && (
+        <StockHistoryModal
+          isOpen={true}
+          onClose={() => setIsHistoryOpen(false)}
+          logs={logs}
+          onClearHistory={() => {
+            persistLogs([]);
+          }}
+        />
+      )}
 
       {/* 6. Category Manager Modal */}
-      <CategoryManagerModal
-        isOpen={isCategoryModalOpen}
-        onClose={() => setIsCategoryModalOpen(false)}
-        onCategoriesUpdated={(updatedCats) => {
-          setStoredCategories(updatedCats);
-        }}
-      />
+      {isCategoryModalOpen && (
+        <CategoryManagerModal
+          isOpen={true}
+          onClose={() => setIsCategoryModalOpen(false)}
+          onCategoriesUpdated={(updatedCats) => {
+            setStoredCategories(updatedCats);
+          }}
+        />
+      )}
 
       {/* 7. Export CSV Modal */}
-      <ExportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        products={products}
-      />
+      {isExportModalOpen && (
+        <ExportModal
+          isOpen={true}
+          onClose={() => setIsExportModalOpen(false)}
+          products={products}
+        />
+      )}
 
       {/* 8. Excel & CSV Bulk Import Modal */}
-      <ExcelImportModal
-        isOpen={isExcelImportOpen}
-        onClose={() => setIsExcelImportOpen(false)}
-        existingProducts={products}
-        onImportProducts={handleImportProducts}
-      />
+      {isExcelImportOpen && (
+        <ExcelImportModal
+          isOpen={true}
+          onClose={() => setIsExcelImportOpen(false)}
+          existingProducts={products}
+          onImportProducts={handleImportProducts}
+        />
+      )}
 
       {/* 9. Product & Package Delete Manager Modal */}
-      <DeleteManagerModal
-        isOpen={isDeleteModalOpen}
-        onClose={() => setIsDeleteModalOpen(false)}
-        products={products}
-        onDeleteProducts={handleDeleteProducts}
-        onDeletePackages={handleDeletePackages}
-      />
+      {isDeleteModalOpen && (
+        <DeleteManagerModal
+          isOpen={true}
+          onClose={() => setIsDeleteModalOpen(false)}
+          products={products}
+          onDeleteProducts={handleDeleteProducts}
+          onDeletePackages={handleDeletePackages}
+        />
+      )}
+
+      {/* 10. Sevkiyat Al / Depo Sayım Session Modal */}
+      {activeSessionMode && (
+        <StockSessionModal
+          isOpen={true}
+          mode={activeSessionMode}
+          products={products}
+          onClose={() => {
+            setActiveSessionMode(null);
+            refreshDraftFlags();
+          }}
+          onDraftStatusChange={refreshDraftFlags}
+          onCommitSession={handleCommitStockSession}
+        />
+      )}
     </div>
   );
 }

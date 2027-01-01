@@ -173,16 +173,16 @@ export async function startCameraStream(
   videoElement.playsInline = true;
   videoElement.muted = true;
 
-  // Apply continuous focus if available on video track
+  // Apply continuous focus non-blockingly so stream starts immediately
   const videoTrack = stream.getVideoTracks()[0];
   if (videoTrack && videoTrack.applyConstraints) {
-    try {
-      await videoTrack.applyConstraints({
+    Promise.resolve(
+      videoTrack.applyConstraints({
         advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
-      });
-    } catch (e) {
+      })
+    ).catch(() => {
       // Continuous focus constraint ignored if unsupported
-    }
+    });
   }
 
   // Wait for video metadata to load before playing
@@ -210,7 +210,8 @@ export async function startCameraStream(
   let isFrameProcessing = false;
   let lastScannedCode = '';
   let lastScannedTime = 0;
-  let animationTimer: NodeJS.Timeout | null = null;
+  let animationTimer: ReturnType<typeof setTimeout> | null = null;
+  let rafId: number | null = null;
   let frameCounter = 0;
 
   const handleDetected = (code: string) => {
@@ -219,8 +220,8 @@ export async function startCameraStream(
     if (!clean) return;
 
     const now = Date.now();
-    // Throttle duplicate scans within 1.2 seconds
-    if (clean === lastScannedCode && now - lastScannedTime < 1200) {
+    // Throttle duplicate scans within 1.1 seconds
+    if (clean === lastScannedCode && now - lastScannedTime < 1100) {
       return;
     }
     lastScannedCode = clean;
@@ -267,37 +268,44 @@ export async function startCameraStream(
 
   const reader = getZXingReader();
 
-  // Helper function to run ZXing decoding with HybridBinarizer and GlobalHistogramBinarizer
-  const tryZXingDecode = (targetCanvas: HTMLCanvasElement): string | null => {
+  // Fast ZXing decode tuned for 1D box barcodes (GlobalHistogram first, Hybrid second)
+  const tryZXingDecode = (
+    targetCanvas: HTMLCanvasElement,
+    tryHybrid: boolean
+  ): string | null => {
     try {
       const luminanceSource = new HTMLCanvasElementLuminanceSource(targetCanvas);
-      
-      // 1. Try HybridBinarizer first
-      try {
-        const hybridBitmap = new BinaryBitmap(new HybridBinarizer(luminanceSource));
-        const res = reader.decodeBitmap(hybridBitmap);
-        if (res && res.getText()) {
-          return res.getText();
-        }
-      } catch (e) {
-        // HybridBinarizer NotFound Exception expected
-      }
 
-      // 2. Try GlobalHistogramBinarizer fallback (great for 1D linear barcodes)
+      // 1. GlobalHistogramBinarizer is much faster and ideal for linear 1D barcodes
       try {
         const globalBitmap = new BinaryBitmap(new GlobalHistogramBinarizer(luminanceSource));
         const res = reader.decodeBitmap(globalBitmap);
         if (res && res.getText()) {
           return res.getText();
         }
-      } catch (e) {
-        // GlobalHistogramBinarizer NotFound Exception expected
+      } catch {
+        // NotFound expected on empty frames
       }
-    } catch (e) {
-      // General ZXing canvas decode error ignored
+
+      // 2. HybridBinarizer handles uneven lighting / shadows / QR codes
+      if (tryHybrid) {
+        try {
+          const hybridBitmap = new BinaryBitmap(new HybridBinarizer(luminanceSource));
+          const res = reader.decodeBitmap(hybridBitmap);
+          if (res && res.getText()) {
+            return res.getText();
+          }
+        } catch {
+          // NotFound expected
+        }
+      }
+    } catch {
+      // General ZXing decode error ignored
     }
     return null;
   };
+
+  const MAX_ZXING_WIDTH = 640;
 
   // Continuous Frame Processing Loop
   const processNextFrame = async () => {
@@ -307,90 +315,97 @@ export async function startCameraStream(
       videoElement &&
       videoElement.readyState >= 2 &&
       videoElement.videoWidth > 0 &&
-      videoElement.videoHeight > 0
+      videoElement.videoHeight > 0 &&
+      !isFrameProcessing
     ) {
-      if (!isFrameProcessing) {
-        isFrameProcessing = true;
-        frameCounter++;
-        try {
+      isFrameProcessing = true;
+      frameCounter++;
+      try {
+        let detectedCode: string | null = null;
+
+        // 1. Fast path: run GPU-accelerated Native BarcodeDetector directly on <video>
+        if (nativeDetector) {
+          try {
+            const results = await nativeDetector.detect(videoElement);
+            if (results && results.length > 0 && results[0].rawValue) {
+              detectedCode = results[0].rawValue;
+            }
+          } catch {
+            // Native detect error ignored
+          }
+        }
+
+        // 2. ZXing engine: always run when native detector is absent (e.g. iOS Safari),
+        //    or every 10th frame as a backup when native detector misses difficult codes.
+        const shouldRunZXing = !detectedCode && (!nativeDetector || frameCounter % 10 === 0);
+        if (shouldRunZXing) {
           const vWidth = videoElement.videoWidth;
           const vHeight = videoElement.videoHeight;
 
-          // Crop parameters: 75% width, 55% height centered ROI box
-          const cropW = Math.floor(vWidth * 0.75);
-          const cropH = Math.floor(vHeight * 0.55);
+          const cropW = Math.floor(vWidth * 0.85);
+          const cropH = Math.floor(vHeight * 0.5);
           const cropX = Math.floor((vWidth - cropW) / 2);
           const cropY = Math.floor((vHeight - cropH) / 2);
 
-          if (roiCanvas.width !== cropW || roiCanvas.height !== cropH) {
-            roiCanvas.width = cropW;
-            roiCanvas.height = cropH;
-          }
+          const roiScale = cropW > MAX_ZXING_WIDTH ? MAX_ZXING_WIDTH / cropW : 1;
+          const targetRoiW = Math.max(1, Math.round(cropW * roiScale));
+          const targetRoiH = Math.max(1, Math.round(cropH * roiScale));
 
-          let detectedCode: string | null = null;
+          if (roiCanvas.width !== targetRoiW || roiCanvas.height !== targetRoiH) {
+            roiCanvas.width = targetRoiW;
+            roiCanvas.height = targetRoiH;
+          }
 
           if (roiCtx) {
-            // Draw cropped center region onto ROI canvas
-            roiCtx.drawImage(videoElement, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-
-            // 1. Try Native GPU BarcodeDetector on ROI canvas first
-            if (nativeDetector) {
-              try {
-                const results = await nativeDetector.detect(roiCanvas);
-                if (results && results.length > 0 && results[0].rawValue) {
-                  detectedCode = results[0].rawValue;
-                }
-              } catch (e) {
-                // Native detect error ignored
-              }
-            }
-
-            // 2. Try ZXing engine on ROI canvas
-            if (!detectedCode) {
-              detectedCode = tryZXingDecode(roiCanvas);
-            }
+            roiCtx.drawImage(
+              videoElement,
+              cropX,
+              cropY,
+              cropW,
+              cropH,
+              0,
+              0,
+              targetRoiW,
+              targetRoiH
+            );
+            detectedCode = tryZXingDecode(roiCanvas, frameCounter % 2 === 0);
           }
 
-          // 3. Fallback: Check full video canvas every 3 frames (~200ms) if ROI didn't catch
-          if (!detectedCode && frameCounter % 3 === 0 && fullCtx) {
-            if (fullCanvas.width !== vWidth || fullCanvas.height !== vHeight) {
-              fullCanvas.width = vWidth;
-              fullCanvas.height = vHeight;
-            }
-            fullCtx.drawImage(videoElement, 0, 0, vWidth, vHeight);
+          // 3. Downscaled full-frame fallback every 4th frame in case barcode is near edge
+          if (!detectedCode && frameCounter % 4 === 0 && fullCtx) {
+            const fullScale = vWidth > MAX_ZXING_WIDTH ? MAX_ZXING_WIDTH / vWidth : 1;
+            const targetFullW = Math.max(1, Math.round(vWidth * fullScale));
+            const targetFullH = Math.max(1, Math.round(vHeight * fullScale));
 
-            if (nativeDetector) {
-              try {
-                const results = await nativeDetector.detect(fullCanvas);
-                if (results && results.length > 0 && results[0].rawValue) {
-                  detectedCode = results[0].rawValue;
-                }
-              } catch (e) {
-                // Native detect error ignored
-              }
+            if (fullCanvas.width !== targetFullW || fullCanvas.height !== targetFullH) {
+              fullCanvas.width = targetFullW;
+              fullCanvas.height = targetFullH;
             }
-
-            if (!detectedCode) {
-              detectedCode = tryZXingDecode(fullCanvas);
-            }
+            fullCtx.drawImage(videoElement, 0, 0, vWidth, vHeight, 0, 0, targetFullW, targetFullH);
+            detectedCode = tryZXingDecode(fullCanvas, true);
           }
-
-          if (detectedCode) {
-            handleDetected(detectedCode);
-          }
-        } catch (err) {
-          // Frame extraction error ignored
-        } finally {
-          isFrameProcessing = false;
         }
+
+        if (detectedCode) {
+          handleDetected(detectedCode);
+        }
+      } catch {
+        // Frame extraction error ignored
+      } finally {
+        isFrameProcessing = false;
       }
     }
 
     if (isScanning) {
-      // Schedule next frame check every 60ms (~16 FPS analysis rate)
-      animationTimer = setTimeout(() => {
-        requestAnimationFrame(processNextFrame);
-      }, 60);
+      if (nativeDetector) {
+        rafId = requestAnimationFrame(processNextFrame);
+      } else {
+        animationTimer = setTimeout(() => {
+          if (isScanning) {
+            rafId = requestAnimationFrame(processNextFrame);
+          }
+        }, 25);
+      }
     }
   };
 
@@ -419,9 +434,13 @@ export async function startCameraStream(
       clearTimeout(animationTimer);
       animationTimer = null;
     }
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
     if (stream) {
       stream.getTracks().forEach((track) => {
-        try { track.stop(); } catch (e) { /* ignore */ }
+        try { track.stop(); } catch { /* ignore */ }
       });
     }
     if (videoElement) {

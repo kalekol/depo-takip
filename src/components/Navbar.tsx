@@ -12,6 +12,8 @@ import {
   Menu,
   Tag,
   Trash2,
+  Truck,
+  ClipboardCheck,
 } from 'lucide-react';
 import { usePWAInstall } from '../lib/usePWAInstall';
 
@@ -19,6 +21,10 @@ interface NavbarProps {
   onOpenCategoryManager: () => void;
   onOpenAddProduct: () => void;
   onOpenDeleteManager?: () => void;
+  onOpenShipment?: () => void;
+  onOpenStockCount?: () => void;
+  hasShipmentDraft?: boolean;
+  hasCountDraft?: boolean;
   onOpenHistory: () => void;
   onExportCSV: () => void;
   onOpenPrintLabels: () => void;
@@ -29,6 +35,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenCategoryManager,
   onOpenAddProduct,
   onOpenDeleteManager,
+  onOpenShipment,
+  onOpenStockCount,
+  hasShipmentDraft = false,
+  hasCountDraft = false,
   onOpenHistory,
   onExportCSV,
   onOpenPrintLabels,
@@ -133,6 +143,48 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
                         <span>Ürün / Koli Sil</span>
                       </button>
+                    )}
+
+                    {(onOpenShipment || onOpenStockCount) && (
+                      <div className="my-1 border-t border-gray-100 pt-1 space-y-0.5">
+                        {onOpenShipment && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => runAndClose(onOpenShipment)}
+                            className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-semibold text-gray-900 hover:bg-emerald-50 flex items-center gap-3 transition"
+                          >
+                            <Truck className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span className="truncate">
+                              Sevkiyat Al
+                              {hasShipmentDraft && (
+                                <span className="ml-1.5 text-xs font-medium text-amber-600">
+                                  · Taslak
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        )}
+
+                        {onOpenStockCount && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => runAndClose(onOpenStockCount)}
+                            className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-semibold text-gray-900 hover:bg-sky-50 flex items-center gap-3 transition"
+                          >
+                            <ClipboardCheck className="w-4 h-4 text-sky-600 shrink-0" />
+                            <span className="truncate">
+                              Depo Sayım
+                              {hasCountDraft && (
+                                <span className="ml-1.5 text-xs font-medium text-amber-600">
+                                  · Taslak
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        )}
+                      </div>
                     )}
 
                     {onOpenExcelImport && (
