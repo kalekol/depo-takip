@@ -13,6 +13,7 @@ import {
   Tag,
   Trash2,
   Truck,
+  PackageMinus,
   ClipboardCheck,
 } from 'lucide-react';
 import { usePWAInstall } from '../lib/usePWAInstall';
@@ -22,8 +23,10 @@ interface NavbarProps {
   onOpenAddProduct: () => void;
   onOpenDeleteManager?: () => void;
   onOpenShipment?: () => void;
+  onOpenOutbound?: () => void;
   onOpenStockCount?: () => void;
   hasShipmentDraft?: boolean;
+  hasOutboundDraft?: boolean;
   hasCountDraft?: boolean;
   onOpenHistory: () => void;
   onExportCSV: () => void;
@@ -36,8 +39,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAddProduct,
   onOpenDeleteManager,
   onOpenShipment,
+  onOpenOutbound,
   onOpenStockCount,
   hasShipmentDraft = false,
+  hasOutboundDraft = false,
   hasCountDraft = false,
   onOpenHistory,
   onExportCSV,
@@ -145,7 +150,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </button>
                     )}
 
-                    {(onOpenShipment || onOpenStockCount) && (
+                    {(onOpenShipment || onOpenOutbound || onOpenStockCount) && (
                       <div className="my-1 border-t border-gray-100 pt-1 space-y-0.5">
                         {onOpenShipment && (
                           <button
@@ -158,6 +163,25 @@ export const Navbar: React.FC<NavbarProps> = ({
                             <span className="truncate">
                               Sevkiyat Al
                               {hasShipmentDraft && (
+                                <span className="ml-1.5 text-xs font-medium text-amber-600">
+                                  · Taslak
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        )}
+
+                        {onOpenOutbound && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => runAndClose(onOpenOutbound)}
+                            className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-semibold text-rose-800 hover:bg-rose-50 flex items-center gap-3 transition"
+                          >
+                            <PackageMinus className="w-4 h-4 text-rose-600 shrink-0" />
+                            <span className="truncate">
+                              Sevkiyat Çıkar
+                              {hasOutboundDraft && (
                                 <span className="ml-1.5 text-xs font-medium text-amber-600">
                                   · Taslak
                                 </span>

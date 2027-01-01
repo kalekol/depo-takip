@@ -7,14 +7,20 @@ import {
   normalizeBarcode,
 } from './setCalculator';
 
-export type SessionMode = 'SHIPMENT' | 'COUNT';
+export type SessionMode = 'SHIPMENT' | 'OUTBOUND' | 'COUNT';
 export type SessionViewMode = 'PACKAGE_DETAIL' | 'PRODUCT_SUMMARY';
-export type SessionCountFilter = 'COUNTED_ONLY' | 'DIFF_ONLY' | 'ALL_ITEMS';
+export type SessionCountFilter =
+  | 'COUNTED_ONLY'
+  | 'DIFF_ONLY'
+  | 'ALL_ITEMS'
+  | 'INCOMPLETE_ONLY'
+  | 'CLAMP_ZERO_ONLY';
+export type OutboundIntegrityStatus = 'COMPLETE' | 'MISSING_BOX' | 'UNBALANCED_QTY';
 
 export interface SessionEntryItem {
   productId: string;
   koliId: string;
-  /** SHIPMENT: incoming qty to add (>= 1). COUNT: counted stock value (>= 0). */
+  /** SHIPMENT: incoming qty (>= 1). OUTBOUND: requested outbound qty (>= 1). COUNT: counted stock (>= 0). */
   qty: number;
   /** Live stock recorded when the box was first added to this session. */
   snapshotOldQty: number;
@@ -32,6 +38,7 @@ export interface SessionDraft {
 
 const DRAFT_STORAGE_KEYS: Record<SessionMode, string> = {
   SHIPMENT: 'mobilya_stok_takip_draft_shipment_v1',
+  OUTBOUND: 'mobilya_stok_takip_draft_outbound_v1',
   COUNT: 'mobilya_stok_takip_draft_count_v1',
 };
 
@@ -133,7 +140,36 @@ export function hasActiveDraft(mode: SessionMode): boolean {
   return Object.keys(draft.entries).length > 0 || draft.note.trim().length > 0;
 }
 
-export type PackageRowStatus = 'Eklenecek' | 'Fazla' | 'Eksik' | 'Eşit' | 'Sayılmadı' | 'İşlem Yok';
+export type PackageRowStatus =
+  | 'Eklenecek'
+  | 'Düşülecek'
+  | "0'a İnecek"
+  | 'Eksik Koli'
+  | 'Dengesiz Adet'
+  | 'Tam Takım'
+  | 'Fazla'
+  | 'Eksik'
+  | 'Eşit'
+  | 'Sayılmadı'
+  | 'İşlem Yok';
+
+export interface OutboundProductIntegrity {
+  productId: string;
+  productName: string;
+  expectedKoliCount: number;
+  includedKoliCount: number;
+  missingPackages: Array<{
+    koliId: string;
+    koliIndex: number;
+    name: string;
+    liveQty: number;
+  }>;
+  isQuantityBalanced: boolean;
+  minQty: number;
+  maxQty: number;
+  suggestedFillQty: number;
+  integrityStatus: OutboundIntegrityStatus;
+}
 
 export interface PackageSessionRow {
   productId: string;
@@ -151,6 +187,10 @@ export interface PackageSessionRow {
   snapshotOldQty: number;
   hasStockDrifted: boolean;
   enteredQty: number | null;
+  requestedQty?: number;
+  actualChange?: number;
+  willClampToZero?: boolean;
+  integrityStatus?: OutboundIntegrityStatus;
   newQty: number;
   diff: number;
   statusText: PackageRowStatus;
@@ -169,6 +209,13 @@ export interface ProductSessionRow {
   newCompleteSets: number;
   setDiff: number;
   statusText: PackageRowStatus;
+  integrityStatus?: OutboundIntegrityStatus;
+  missingPackageNames?: string[];
+  totalRequestedOut?: number;
+  totalActualOut?: number;
+  clampedBoxCount?: number;
+  minOutQty?: number;
+  maxOutQty?: number;
 }
 
 export interface SessionSummaryStats {
@@ -176,6 +223,12 @@ export interface SessionSummaryStats {
   affectedPackageCount: number;
   totalCatalogPackages: number;
   totalIncomingUnits: number;
+  totalRequestedOutUnits: number;
+  totalOutgoingUnits: number;
+  incompleteProductCount: number;
+  missingBoxProductCount: number;
+  unbalancedProductCount: number;
+  clampedBoxCount: number;
   surplusBoxCount: number;
   shortageBoxCount: number;
   equalBoxCount: number;
@@ -193,40 +246,128 @@ export interface SessionReportData {
   packageRows: PackageSessionRow[];
   productRows: ProductSessionRow[];
   stats: SessionSummaryStats;
+  incompleteProducts?: OutboundProductIntegrity[];
 }
 
 export interface EntrySummary {
   affectedProductCount: number;
   affectedPackageCount: number;
   totalIncomingUnits: number;
+  totalRequestedOutUnits: number;
+  totalOutgoingUnits: number;
+  incompleteProductCount: number;
+  clampedBoxCount: number;
   netDiffUnits: number;
 }
 
 /**
- * Lightweight O(entered_items) summary for the Entry step.
+ * Computes set integrity (missing boxes and unbalanced quantities) for every touched product in OUTBOUND mode.
+ */
+export function computeOutboundProductIntegrityMap(
+  products: Product[],
+  draft: SessionDraft
+): Map<string, OutboundProductIntegrity> {
+  const map = new Map<string, OutboundProductIntegrity>();
+  if (draft.mode !== 'OUTBOUND') return map;
+
+  for (const prod of products) {
+    const sortedPkgs = [...prod.packages].sort((a, b) => a.koliIndex - b.koliIndex);
+    if (sortedPkgs.length === 0) continue;
+
+    let includedKoliCount = 0;
+    let minQty = Infinity;
+    let maxQty = 0;
+    const missingPackages: OutboundProductIntegrity['missingPackages'] = [];
+
+    for (const pkg of sortedPkgs) {
+      const entry = draft.entries[makeEntryKey(prod.id, pkg.koliId)];
+      const qty = entry ? Math.max(0, Math.floor(entry.qty)) : 0;
+      if (qty > 0) {
+        includedKoliCount += 1;
+        if (qty < minQty) minQty = qty;
+        if (qty > maxQty) maxQty = qty;
+      } else {
+        missingPackages.push({
+          koliId: pkg.koliId,
+          koliIndex: pkg.koliIndex,
+          name: pkg.name,
+          liveQty: pkg.quantity,
+        });
+      }
+    }
+
+    if (includedKoliCount === 0) continue;
+
+    const hasMissing = missingPackages.length > 0;
+    const isQuantityBalanced = !hasMissing && minQty === maxQty;
+    const integrityStatus: OutboundIntegrityStatus = hasMissing
+      ? 'MISSING_BOX'
+      : isQuantityBalanced
+      ? 'COMPLETE'
+      : 'UNBALANCED_QTY';
+
+    map.set(prod.id, {
+      productId: prod.id,
+      productName: prod.name,
+      expectedKoliCount: sortedPkgs.length,
+      includedKoliCount,
+      missingPackages,
+      isQuantityBalanced,
+      minQty: minQty === Infinity ? 0 : minQty,
+      maxQty,
+      suggestedFillQty: Math.max(1, maxQty),
+      integrityStatus,
+    });
+  }
+
+  return map;
+}
+
+/**
+ * Lightweight summary for the Entry step.
  */
 export function computeEntrySummary(
   packageQtyLookup: Map<string, number>,
-  draft: SessionDraft
+  draft: SessionDraft,
+  products?: Product[]
 ): EntrySummary {
   const productSet = new Set<string>();
   let affectedPackageCount = 0;
   let totalIncomingUnits = 0;
+  let totalRequestedOutUnits = 0;
+  let totalOutgoingUnits = 0;
+  let clampedBoxCount = 0;
   let netDiffUnits = 0;
   const isShipment = draft.mode === 'SHIPMENT';
+  const isOutbound = draft.mode === 'OUTBOUND';
 
   for (const [key, entry] of Object.entries(draft.entries)) {
     const liveQty = packageQtyLookup.get(key);
     if (liveQty === undefined) continue;
-    if (isShipment && entry.qty <= 0) continue;
+    if ((isShipment || isOutbound) && entry.qty <= 0) continue;
 
     productSet.add(entry.productId);
     affectedPackageCount += 1;
     if (isShipment) {
       totalIncomingUnits += entry.qty;
       netDiffUnits += entry.qty;
+    } else if (isOutbound) {
+      const requested = Math.max(0, Math.floor(entry.qty));
+      const actual = Math.min(liveQty, requested);
+      totalRequestedOutUnits += requested;
+      totalOutgoingUnits += actual;
+      netDiffUnits -= actual;
+      if (requested > liveQty) clampedBoxCount += 1;
     } else {
       netDiffUnits += entry.qty - liveQty;
+    }
+  }
+
+  let incompleteProductCount = 0;
+  if (isOutbound && products && productSet.size > 0) {
+    const integrityMap = computeOutboundProductIntegrityMap(products, draft);
+    for (const info of integrityMap.values()) {
+      if (info.integrityStatus !== 'COMPLETE') incompleteProductCount += 1;
     }
   }
 
@@ -234,6 +375,10 @@ export function computeEntrySummary(
     affectedProductCount: productSet.size,
     affectedPackageCount,
     totalIncomingUnits,
+    totalRequestedOutUnits,
+    totalOutgoingUnits,
+    incompleteProductCount,
+    clampedBoxCount,
     netDiffUnits,
   };
 }
@@ -248,13 +393,21 @@ export function buildSessionReportData(
   categoryFilter: string = 'ALL'
 ): SessionReportData {
   const sharedMap = buildSharedBarcodeMap(products);
+  const integrityMap = computeOutboundProductIntegrityMap(products, draft);
   const allPackageRows: PackageSessionRow[] = [];
   const allProductRows: ProductSessionRow[] = [];
+  const incompleteProducts: OutboundProductIntegrity[] = [];
 
   let affectedProductCount = 0;
   let affectedPackageCount = 0;
   let totalCatalogPackages = 0;
   let totalIncomingUnits = 0;
+  let totalRequestedOutUnits = 0;
+  let totalOutgoingUnits = 0;
+  let incompleteProductCount = 0;
+  let missingBoxProductCount = 0;
+  let unbalancedProductCount = 0;
+  let clampedBoxCount = 0;
   let surplusBoxCount = 0;
   let shortageBoxCount = 0;
   let equalBoxCount = 0;
@@ -268,11 +421,15 @@ export function buildSessionReportData(
 
     const oldCompleteSets = calculateCompleteSet(prod).completeSets;
     const simulatedPackages = sortedPkgs.map((pkg) => ({ ...pkg }));
+    const prodIntegrity = integrityMap.get(prod.id);
 
     let productTouched = false;
     let countedKoliCount = 0;
     let oldTotal = 0;
     let newTotal = 0;
+    let prodRequestedOut = 0;
+    let prodActualOut = 0;
+    let prodClampedCount = 0;
 
     for (let i = 0; i < sortedPkgs.length; i++) {
       const pkg = sortedPkgs[i];
@@ -285,6 +442,9 @@ export function buildSessionReportData(
 
       let isCounted = false;
       let enteredQty: number | null = null;
+      let requestedQty: number | undefined = undefined;
+      let actualChange: number | undefined = undefined;
+      let willClampToZero: boolean | undefined = undefined;
       let newQty = oldQty;
       let diff = 0;
       let statusText: PackageRowStatus = 'Sayılmadı';
@@ -305,6 +465,39 @@ export function buildSessionReportData(
           countedKoliCount += 1;
         } else {
           statusText = 'İşlem Yok';
+          uncountedBoxCount += 1;
+        }
+      } else if (draft.mode === 'OUTBOUND') {
+        if (entry && entry.qty > 0) {
+          isCounted = true;
+          enteredQty = entry.qty;
+          requestedQty = Math.max(0, Math.floor(entry.qty));
+          snapshotOldQty = entry.snapshotOldQty;
+          hasStockDrifted = entry.snapshotOldQty !== oldQty;
+          if (hasStockDrifted) driftedBoxCount += 1;
+          actualChange = Math.min(oldQty, requestedQty);
+          newQty = Math.max(0, oldQty - requestedQty);
+          diff = newQty - oldQty;
+          willClampToZero = requestedQty > oldQty;
+
+          if (willClampToZero) {
+            statusText = "0'a İnecek";
+            clampedBoxCount += 1;
+            prodClampedCount += 1;
+          } else {
+            statusText = 'Düşülecek';
+          }
+
+          affectedPackageCount += 1;
+          totalRequestedOutUnits += requestedQty;
+          totalOutgoingUnits += actualChange;
+          prodRequestedOut += requestedQty;
+          prodActualOut += actualChange;
+          netDiffUnits += diff;
+          productTouched = true;
+          countedKoliCount += 1;
+        } else {
+          statusText = prodIntegrity ? 'Eksik Koli' : 'İşlem Yok';
           uncountedBoxCount += 1;
         }
       } else {
@@ -357,6 +550,10 @@ export function buildSessionReportData(
         snapshotOldQty,
         hasStockDrifted,
         enteredQty,
+        requestedQty,
+        actualChange,
+        willClampToZero,
+        integrityStatus: prodIntegrity?.integrityStatus,
         newQty,
         diff,
         statusText,
@@ -364,6 +561,13 @@ export function buildSessionReportData(
     }
 
     if (productTouched) affectedProductCount += 1;
+
+    if (draft.mode === 'OUTBOUND' && prodIntegrity && prodIntegrity.integrityStatus !== 'COMPLETE') {
+      incompleteProductCount += 1;
+      if (prodIntegrity.integrityStatus === 'MISSING_BOX') missingBoxProductCount += 1;
+      else unbalancedProductCount += 1;
+      incompleteProducts.push(prodIntegrity);
+    }
 
     const newCompleteSets = calculateCompleteSet({
       ...prod,
@@ -375,6 +579,18 @@ export function buildSessionReportData(
     let prodStatus: PackageRowStatus;
     if (draft.mode === 'SHIPMENT') {
       prodStatus = productTouched ? 'Eklenecek' : 'İşlem Yok';
+    } else if (draft.mode === 'OUTBOUND') {
+      if (!productTouched) {
+        prodStatus = 'İşlem Yok';
+      } else if (prodIntegrity?.integrityStatus === 'MISSING_BOX') {
+        prodStatus = 'Eksik Koli';
+      } else if (prodIntegrity?.integrityStatus === 'UNBALANCED_QTY') {
+        prodStatus = 'Dengesiz Adet';
+      } else if (prodClampedCount > 0) {
+        prodStatus = "0'a İnecek";
+      } else {
+        prodStatus = 'Tam Takım';
+      }
     } else if (!productTouched) {
       prodStatus = 'Sayılmadı';
     } else if (diffTotal > 0) {
@@ -398,6 +614,15 @@ export function buildSessionReportData(
       newCompleteSets,
       setDiff,
       statusText: prodStatus,
+      integrityStatus: prodIntegrity?.integrityStatus,
+      missingPackageNames: prodIntegrity?.missingPackages.map(
+        (m) => `Koli ${m.koliIndex} · ${m.name}`
+      ),
+      totalRequestedOut: draft.mode === 'OUTBOUND' ? prodRequestedOut : undefined,
+      totalActualOut: draft.mode === 'OUTBOUND' ? prodActualOut : undefined,
+      clampedBoxCount: draft.mode === 'OUTBOUND' ? prodClampedCount : undefined,
+      minOutQty: prodIntegrity?.minQty,
+      maxOutQty: prodIntegrity?.maxQty,
     });
   }
 
@@ -405,6 +630,10 @@ export function buildSessionReportData(
     if (categoryFilter !== 'ALL' && row.category !== categoryFilter) return false;
     if (filter === 'ALL_ITEMS') return true;
     if (filter === 'COUNTED_ONLY') return row.isCounted;
+    if (filter === 'INCOMPLETE_ONLY') {
+      return Boolean(row.integrityStatus && row.integrityStatus !== 'COMPLETE');
+    }
+    if (filter === 'CLAMP_ZERO_ONLY') return Boolean(row.willClampToZero);
     return row.isCounted && row.diff !== 0;
   };
 
@@ -412,6 +641,13 @@ export function buildSessionReportData(
     if (categoryFilter !== 'ALL' && row.category !== categoryFilter) return false;
     if (filter === 'ALL_ITEMS') return true;
     if (filter === 'COUNTED_ONLY') return row.countedKoliCount > 0;
+    if (filter === 'INCOMPLETE_ONLY') {
+      return (
+        row.countedKoliCount > 0 &&
+        Boolean(row.integrityStatus && row.integrityStatus !== 'COMPLETE')
+      );
+    }
+    if (filter === 'CLAMP_ZERO_ONLY') return (row.clampedBoxCount ?? 0) > 0;
     return row.countedKoliCount > 0 && row.diffTotal !== 0;
   };
 
@@ -428,6 +664,12 @@ export function buildSessionReportData(
       affectedPackageCount,
       totalCatalogPackages,
       totalIncomingUnits,
+      totalRequestedOutUnits,
+      totalOutgoingUnits,
+      incompleteProductCount,
+      missingBoxProductCount,
+      unbalancedProductCount,
+      clampedBoxCount,
       surplusBoxCount,
       shortageBoxCount,
       equalBoxCount,
@@ -435,6 +677,7 @@ export function buildSessionReportData(
       netDiffUnits,
       driftedBoxCount,
     },
+    incompleteProducts: draft.mode === 'OUTBOUND' ? incompleteProducts : undefined,
   };
 }
 
@@ -461,16 +704,29 @@ function getFileDateSlug(iso: string): string {
   return iso.slice(0, 10);
 }
 
-function getFilterLabel(filter: SessionCountFilter, mode: SessionMode): string {
+export function getSessionFilterLabel(filter: SessionCountFilter, mode: SessionMode): string {
   if (filter === 'ALL_ITEMS') return 'Tüm Ürün / Koliler';
-  if (filter === 'DIFF_ONLY') return mode === 'COUNT' ? 'Sadece Fark Olanlar' : 'Sadece Gelenler';
-  return mode === 'COUNT' ? 'Sadece Sayılanlar' : 'Sadece Eklenenler';
+  if (filter === 'INCOMPLETE_ONLY') return 'Eksik / Dengesiz Takımlar';
+  if (filter === 'CLAMP_ZERO_ONLY') return "Stok 0'a İnecekler";
+  if (filter === 'DIFF_ONLY') {
+    return mode === 'COUNT'
+      ? 'Sadece Fark Olanlar'
+      : mode === 'OUTBOUND'
+      ? 'Sadece Çıkanlar'
+      : 'Sadece Gelenler';
+  }
+  return mode === 'COUNT'
+    ? 'Sadece Sayılanlar'
+    : mode === 'OUTBOUND'
+    ? 'Sadece Çıkacaklar'
+    : 'Sadece Eklenenler';
 }
 
 export function exportSessionToXLSX(report: SessionReportData): void {
   const workbook = XLSX.utils.book_new();
   const isShipment = report.mode === 'SHIPMENT';
-  const modeSlug = isShipment ? 'Sevkiyat' : 'Depo_Sayim';
+  const isOutbound = report.mode === 'OUTBOUND';
+  const modeSlug = isShipment ? 'Sevkiyat_Al' : isOutbound ? 'Sevkiyat_Cikis' : 'Depo_Sayim';
   const viewSlug = report.viewMode === 'PRODUCT_SUMMARY' ? 'Urun_Bazli' : 'Koli_Bazli';
   const dateSlug = getFileDateSlug(report.generatedAt);
 
@@ -486,6 +742,19 @@ export function exportSessionToXLSX(report: SessionReportData): void {
             'Yeni Toplam Koli': row.newTotal,
             'Mevcut Tam Takım': row.oldCompleteSets,
             'Yeni Tam Takım': row.newCompleteSets,
+            'Durum': row.statusText,
+          }
+        : isOutbound
+        ? {
+            'Ürün Adı': row.productName,
+            'Kategori': row.category,
+            'Okutulan / Toplam Koli': `${row.countedKoliCount}/${row.totalKoliCount}`,
+            'Mevcut Toplam': row.oldTotal,
+            'İstenen Çıkış': row.totalRequestedOut ?? 0,
+            'Fiili Düşüş (−)': row.totalActualOut ?? 0,
+            'Yeni Kalan': row.newTotal,
+            'Takım (E→Y)': `${row.oldCompleteSets} → ${row.newCompleteSets}`,
+            'Eksik Koli': row.missingPackageNames?.join(', ') || '-',
             'Durum': row.statusText,
           }
         : {
@@ -515,6 +784,19 @@ export function exportSessionToXLSX(report: SessionReportData): void {
           { wch: 14 },
           { wch: 14 },
         ]
+      : isOutbound
+      ? [
+          { wch: 32 },
+          { wch: 18 },
+          { wch: 20 },
+          { wch: 14 },
+          { wch: 14 },
+          { wch: 14 },
+          { wch: 12 },
+          { wch: 14 },
+          { wch: 28 },
+          { wch: 16 },
+        ]
       : [
           { wch: 34 },
           { wch: 20 },
@@ -527,7 +809,11 @@ export function exportSessionToXLSX(report: SessionReportData): void {
           { wch: 12 },
           { wch: 14 },
         ];
-    XLSX.utils.book_append_sheet(workbook, worksheet, isShipment ? 'Sevkiyat_Urun' : 'Sayim_Urun');
+    XLSX.utils.book_append_sheet(
+      workbook,
+      worksheet,
+      isShipment ? 'Sevkiyat_Urun' : isOutbound ? 'Cikis_Urun' : 'Sayim_Urun'
+    );
   } else {
     const sheetData = report.packageRows.map((row) =>
       isShipment
@@ -541,6 +827,20 @@ export function exportSessionToXLSX(report: SessionReportData): void {
             'Mevcut Stok': row.oldQty,
             'Gelen Adet (+)': row.enteredQty ?? 0,
             'Yeni Stok': row.newQty,
+            'Durum': row.statusText,
+          }
+        : isOutbound
+        ? {
+            'Ürün Adı': row.productName,
+            'Kategori': row.category,
+            'Koli Sırası': row.koliOrder,
+            'Koli Adı': row.koliName,
+            'Barkod': row.barcode,
+            'Parça Tipi': row.sharedInfo,
+            'Mevcut Stok': row.oldQty,
+            'İstenen Çıkış': row.requestedQty ?? 0,
+            'Fiili Düşüş (−)': row.actualChange ?? 0,
+            'Kalan Stok': row.newQty,
             'Durum': row.statusText,
           }
         : {
@@ -570,19 +870,37 @@ export function exportSessionToXLSX(report: SessionReportData): void {
         }
       }
     }
-    worksheet['!cols'] = [
-      { wch: 30 },
-      { wch: 18 },
-      { wch: 11 },
-      { wch: 24 },
-      { wch: 18 },
-      { wch: 16 },
-      { wch: 12 },
-      { wch: 14 },
-      { wch: 12 },
-      { wch: 14 },
-    ];
-    XLSX.utils.book_append_sheet(workbook, worksheet, isShipment ? 'Sevkiyat_Koli' : 'Sayim_Koli');
+    worksheet['!cols'] = isOutbound
+      ? [
+          { wch: 30 },
+          { wch: 18 },
+          { wch: 11 },
+          { wch: 24 },
+          { wch: 18 },
+          { wch: 16 },
+          { wch: 12 },
+          { wch: 14 },
+          { wch: 14 },
+          { wch: 12 },
+          { wch: 16 },
+        ]
+      : [
+          { wch: 30 },
+          { wch: 18 },
+          { wch: 11 },
+          { wch: 24 },
+          { wch: 18 },
+          { wch: 16 },
+          { wch: 12 },
+          { wch: 14 },
+          { wch: 12 },
+          { wch: 14 },
+        ];
+    XLSX.utils.book_append_sheet(
+      workbook,
+      worksheet,
+      isShipment ? 'Sevkiyat_Koli' : isOutbound ? 'Cikis_Koli' : 'Sayim_Koli'
+    );
   }
 
   XLSX.writeFile(workbook, `${modeSlug}_${viewSlug}_${dateSlug}.xlsx`);
@@ -606,10 +924,13 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
 
 export function exportSessionToPDF(report: SessionReportData): void {
   const isShipment = report.mode === 'SHIPMENT';
+  const isOutbound = report.mode === 'OUTBOUND';
   const isProductView = report.viewMode === 'PRODUCT_SUMMARY';
-  const accentHex = isShipment ? '#059669' : '#2563EB';
+  const accentHex = isShipment ? '#059669' : isOutbound ? '#E11D48' : '#2563EB';
   const titleText = isShipment
     ? 'Sevkiyat Kabul Raporu'
+    : isOutbound
+    ? 'Sevkiyat Çıkış Raporu'
     : 'Depo Sayım ve Fark Raporu';
 
   const columns: PdfColumnDef[] = isProductView
@@ -623,6 +944,18 @@ export function exportSessionToPDF(report: SessionReportData): void {
           { header: 'Yeni Toplam', width: 0.1, align: 'right' },
           { header: 'Takım (E→Y)', width: 0.12, align: 'center' },
           { header: 'Durum', width: 0.1, align: 'center' },
+        ]
+      : isOutbound
+      ? [
+          { header: 'Ürün Adı', width: 0.26, align: 'left' },
+          { header: 'Kategori', width: 0.13, align: 'left' },
+          { header: 'Koli', width: 0.08, align: 'center' },
+          { header: 'Mevcut', width: 0.08, align: 'right' },
+          { header: 'İstenen', width: 0.08, align: 'right' },
+          { header: 'Düşülen (−)', width: 0.09, align: 'right' },
+          { header: 'Kalan', width: 0.07, align: 'right' },
+          { header: 'Takım (E→Y)', width: 0.1, align: 'center' },
+          { header: 'Durum', width: 0.11, align: 'center' },
         ]
       : [
           { header: 'Ürün Adı', width: 0.26, align: 'left' },
@@ -645,6 +978,17 @@ export function exportSessionToPDF(report: SessionReportData): void {
         { header: 'Gelen (+)', width: 0.09, align: 'right' },
         { header: 'Yeni Stok', width: 0.09, align: 'right' },
         { header: 'Durum', width: 0.12, align: 'center' },
+      ]
+    : isOutbound
+    ? [
+        { header: 'Ürün Adı', width: 0.19, align: 'left' },
+        { header: 'Koli', width: 0.16, align: 'left' },
+        { header: 'Barkod', width: 0.13, align: 'left' },
+        { header: 'Mevcut', width: 0.08, align: 'right' },
+        { header: 'İstenen', width: 0.08, align: 'right' },
+        { header: 'Düşülen (−)', width: 0.1, align: 'right' },
+        { header: 'Kalan', width: 0.08, align: 'right' },
+        { header: 'Durum', width: 0.18, align: 'center' },
       ]
     : [
         { header: 'Ürün Adı', width: 0.19, align: 'left' },
@@ -680,6 +1024,23 @@ export function exportSessionToPDF(report: SessionReportData): void {
               ],
               highlightCol: 4,
               highlightColor: row.diffTotal > 0 ? '#059669' : '#64748B',
+              muted: row.countedKoliCount === 0,
+            }
+          : isOutbound
+          ? {
+              cells: [
+                row.productName,
+                row.category,
+                `${row.countedKoliCount}/${row.totalKoliCount}`,
+                String(row.oldTotal),
+                String(row.totalRequestedOut ?? 0),
+                row.totalActualOut ? `−${row.totalActualOut}` : '0',
+                String(row.newTotal),
+                `${row.oldCompleteSets} → ${row.newCompleteSets}`,
+                row.statusText,
+              ],
+              highlightCol: 5,
+              highlightColor: row.totalActualOut ? '#E11D48' : '#64748B',
               muted: row.countedKoliCount === 0,
             }
           : {
@@ -719,6 +1080,26 @@ export function exportSessionToPDF(report: SessionReportData): void {
               ],
               highlightCol: 5,
               highlightColor: row.enteredQty ? '#059669' : '#64748B',
+              muted: !row.isCounted,
+            }
+          : isOutbound
+          ? {
+              cells: [
+                row.productName,
+                `${row.koliOrder} · ${row.koliName}`,
+                row.barcode || '-',
+                String(row.oldQty),
+                String(row.requestedQty ?? 0),
+                row.actualChange ? `−${row.actualChange}` : '0',
+                String(row.newQty),
+                row.statusText,
+              ],
+              highlightCol: 5,
+              highlightColor: row.willClampToZero
+                ? '#C2410C'
+                : row.actualChange
+                ? '#E11D48'
+                : '#64748B',
               muted: !row.isCounted,
             }
           : {
@@ -763,6 +1144,14 @@ export function exportSessionToPDF(report: SessionReportData): void {
         { label: 'Toplam Gelen Adet', value: `+${report.stats.totalIncomingUnits}` },
         { label: 'Görünüm', value: isProductView ? 'Ürün Bazlı' : 'Koli Bazlı' },
       ]
+    : isOutbound
+    ? [
+        { label: 'Çıkacak Ürün', value: `${report.stats.affectedProductCount}` },
+        { label: 'Çıkacak Koli', value: `${report.stats.affectedPackageCount}` },
+        { label: 'Fiili Düşüş', value: `−${report.stats.totalOutgoingUnits}` },
+        { label: 'Eksik / Dengesiz Ürün', value: `${report.stats.incompleteProductCount}` },
+        { label: "0'a İnecek Koli", value: `${report.stats.clampedBoxCount}` },
+      ]
     : [
         { label: 'Sayılan Koli', value: `${report.stats.affectedPackageCount}` },
         { label: 'Fazla (+)', value: `${report.stats.surplusBoxCount}` },
@@ -771,7 +1160,11 @@ export function exportSessionToPDF(report: SessionReportData): void {
         { label: 'Net Fark', value: formatSigned(report.stats.netDiffUnits) },
       ];
 
-  const FIRST_PAGE_TABLE_TOP = report.note ? 286 : 254;
+  const hasOutboundWarning =
+    isOutbound &&
+    (report.stats.incompleteProductCount > 0 || report.stats.clampedBoxCount > 0);
+  const FIRST_PAGE_TABLE_TOP =
+    254 + (report.note ? 44 : 0) + (hasOutboundWarning ? 46 : 0);
   const NEXT_PAGE_TABLE_TOP = 132;
   const MAX_TABLE_BOTTOM = PAGE_H - 76;
 
@@ -812,7 +1205,7 @@ export function exportSessionToPDF(report: SessionReportData): void {
   if (!ctx) return;
 
   const formattedDate = formatDateTR(report.generatedAt);
-  const filterLabel = getFilterLabel(report.filter, report.mode);
+  const filterLabel = getSessionFilterLabel(report.filter, report.mode);
 
   chunks.forEach((pageRows, pageIndex) => {
     if (pageIndex > 0) pdf.addPage('a4', 'landscape');
@@ -848,6 +1241,8 @@ export function exportSessionToPDF(report: SessionReportData): void {
       ctx.fillText(
         isShipment
           ? 'Onay sonrasında gelen adetler mevcut stoka eklenecektir.'
+          : isOutbound
+          ? 'Onay sonrasında listelenen adetler stoktan düşülecektir; stoku yetersiz koliler 0 olarak güncellenir.'
           : 'Onay sonrasında sayılan kolilerin stoku yeni sayım değerine güncellenecektir; sayılmayanlar değişmez.',
         MARGIN_X,
         84
@@ -858,18 +1253,45 @@ export function exportSessionToPDF(report: SessionReportData): void {
         ctx.fillStyle = '#F8FAFC';
         ctx.strokeStyle = '#E2E8F0';
         ctx.lineWidth = 1.5;
-        ctx.fillRect(MARGIN_X, cursorY, TABLE_W, 42);
-        ctx.strokeRect(MARGIN_X, cursorY, TABLE_W, 42);
+        ctx.fillRect(MARGIN_X, cursorY, TABLE_W, 38);
+        ctx.strokeRect(MARGIN_X, cursorY, TABLE_W, 38);
         ctx.fillStyle = '#334155';
         ctx.font = `600 16px ${FONT_FAMILY}`;
-        ctx.fillText('Belge / Not:', MARGIN_X + 16, cursorY + 12);
+        ctx.fillText('Belge / Not:', MARGIN_X + 16, cursorY + 10);
         ctx.font = `400 16px ${FONT_FAMILY}`;
         ctx.fillText(
           truncateText(ctx, report.note, TABLE_W - 150),
           MARGIN_X + 122,
-          cursorY + 12
+          cursorY + 10
         );
-        cursorY += 56;
+        cursorY += 46;
+      }
+
+      if (hasOutboundWarning) {
+        ctx.fillStyle = '#FFF7ED';
+        ctx.strokeStyle = '#FDBA74';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(MARGIN_X, cursorY, TABLE_W, 38);
+        ctx.strokeRect(MARGIN_X, cursorY, TABLE_W, 38);
+        ctx.fillStyle = '#9A3412';
+        ctx.font = `600 15px ${FONT_FAMILY}`;
+        const warnParts: string[] = [];
+        if (report.stats.incompleteProductCount > 0) {
+          warnParts.push(
+            `${report.stats.incompleteProductCount} üründe eksik koli veya dengesiz adet uyarısı var`
+          );
+        }
+        if (report.stats.clampedBoxCount > 0) {
+          warnParts.push(
+            `${report.stats.clampedBoxCount} kolide mevcut stok yetersiz olduğu için stok 0'a inecek`
+          );
+        }
+        ctx.fillText(
+          truncateText(ctx, `Uyarı: ${warnParts.join(' · ')}`, TABLE_W - 32),
+          MARGIN_X + 16,
+          cursorY + 11
+        );
+        cursorY += 46;
       }
 
       const cardGap = 16;
@@ -1023,7 +1445,7 @@ export function exportSessionToPDF(report: SessionReportData): void {
     pdf.addImage(imgData, 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
   });
 
-  const modeSlug = isShipment ? 'Sevkiyat' : 'Depo_Sayim';
+  const modeSlug = isShipment ? 'Sevkiyat_Al' : isOutbound ? 'Sevkiyat_Cikis' : 'Depo_Sayim';
   const viewSlug = isProductView ? 'Urun_Bazli' : 'Koli_Bazli';
   const dateSlug = getFileDateSlug(report.generatedAt);
   pdf.save(`${modeSlug}_${viewSlug}_${dateSlug}.pdf`);

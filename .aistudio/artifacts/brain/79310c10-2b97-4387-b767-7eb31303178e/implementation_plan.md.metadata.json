@@ -1,6 +1,6 @@
 {
-  "summary":  "Sevkiyat Al (stok ekleme) ve Depo Sayım (fark hesaplamalı stok güncelleme) modülleri: sade giriş ekranı (sadece girilenler ve arama sonuçları), hızlı kompakt mobil kamera, otomatik taslak, koli/ürün bazlı PDF önizleme + Excel/PDF indirme ve onay kutulu kayıt.",
-  "updatedAt":  "2027-01-01T12:57:24.471958939Z",
+  "summary":  "Plan for adding the visually distinct Sevkiyat Çıkar (Outbound Shipment) workflow with missing-package integrity checks, stock-to-zero clamping warnings, draft persistence, PDF/Excel reporting, and final review confirmation before deducting stock.",
+  "updatedAt":  "2027-01-01T16:52:19.788440211Z",
   "requestFeedback":  true,
   "userFacing":  true
 }

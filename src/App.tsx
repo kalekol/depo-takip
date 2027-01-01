@@ -96,6 +96,9 @@ export default function App() {
   const [hasShipmentDraft, setHasShipmentDraft] = useState<boolean>(() =>
     hasActiveDraft('SHIPMENT')
   );
+  const [hasOutboundDraft, setHasOutboundDraft] = useState<boolean>(() =>
+    hasActiveDraft('OUTBOUND')
+  );
   const [hasCountDraft, setHasCountDraft] = useState<boolean>(() =>
     hasActiveDraft('COUNT')
   );
@@ -701,23 +704,27 @@ export default function App() {
     handleDeleteProducts([product.id], 'Ürün Silindi');
   };
 
-  // Refresh menu draft indicators for Sevkiyat Al & Depo Sayım
+  // Refresh menu draft indicators for Sevkiyat Al, Sevkiyat Çıkar & Depo Sayım
   const refreshDraftFlags = useCallback(() => {
     setHasShipmentDraft(hasActiveDraft('SHIPMENT'));
+    setHasOutboundDraft(hasActiveDraft('OUTBOUND'));
     setHasCountDraft(hasActiveDraft('COUNT'));
   }, []);
 
-  // Atomically commit Sevkiyat Al (IN) or Depo Sayım (SET_ADJUST) session
+  // Atomically commit Sevkiyat Al (IN), Sevkiyat Çıkar (OUT), or Depo Sayım (SET_ADJUST) session
   const handleCommitStockSession = (
     mode: SessionMode,
     draft: SessionDraft,
-    _report: SessionReportData
+    report: SessionReportData
   ) => {
     const nowIso = new Date().toISOString();
     const trimmedNote = draft.note.trim();
     const newLogs: StockLogItem[] = [];
     const updatedPackageMap = new Map<string, PackageItem>();
     const updatedProductMap = new Map<string, Product>();
+    const incompleteProductIds = new Set(
+      (report.incompleteProducts || []).map((item) => item.productId)
+    );
 
     const nextProducts = productsRef.current.map((prod) => {
       let prodChanged = false;
@@ -745,6 +752,39 @@ export default function App() {
               oldQty,
               newQty,
               trimmedNote ? `Sevkiyat Al · ${trimmedNote}` : 'Sevkiyat Al',
+              source
+            )
+          );
+          return updatedPkg;
+        }
+
+        if (mode === 'OUTBOUND') {
+          if (enteredQty <= 0) return pkg;
+          const actualDeduct = Math.min(oldQty, enteredQty);
+          const newQty = Math.max(0, oldQty - enteredQty);
+          const wasClamped = enteredQty > oldQty;
+          const reasonParts = [
+            wasClamped
+              ? `Sevkiyat Çıkar (İstenen: ${enteredQty}, Fiili: ${actualDeduct}, Stok 0'a çekildi)`
+              : `Sevkiyat Çıkar (${oldQty} → ${newQty})`,
+          ];
+          if (incompleteProductIds.has(prod.id)) {
+            reasonParts.push('Eksik koli uyarısıyla onaylandı');
+          }
+          if (trimmedNote) reasonParts.push(trimmedNote);
+
+          prodChanged = true;
+          const updatedPkg: PackageItem = { ...pkg, quantity: newQty };
+          updatedPackageMap.set(makeEntryKey(prod.id, pkg.koliId), updatedPkg);
+          newLogs.push(
+            createLogItem(
+              prod,
+              updatedPkg,
+              'OUT',
+              -actualDeduct,
+              oldQty,
+              newQty,
+              reasonParts.join(' · '),
               source
             )
           );
@@ -1033,8 +1073,10 @@ export default function App() {
         }}
         onOpenDeleteManager={() => setIsDeleteModalOpen(true)}
         onOpenShipment={() => setActiveSessionMode('SHIPMENT')}
+        onOpenOutbound={() => setActiveSessionMode('OUTBOUND')}
         onOpenStockCount={() => setActiveSessionMode('COUNT')}
         hasShipmentDraft={hasShipmentDraft}
+        hasOutboundDraft={hasOutboundDraft}
         hasCountDraft={hasCountDraft}
         onOpenHistory={() => setIsHistoryOpen(true)}
         onExportCSV={handleExportCSV}

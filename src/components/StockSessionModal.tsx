@@ -13,6 +13,7 @@ import {
   clearSessionDraft,
   makeEntryKey,
   computeEntrySummary,
+  computeOutboundProductIntegrityMap,
   buildSessionReportData,
   exportSessionToXLSX,
   exportSessionToPDF,
@@ -29,6 +30,7 @@ import { SessionPdfPreviewModal } from './SessionPdfPreviewModal';
 import {
   X,
   Truck,
+  PackageMinus,
   ClipboardCheck,
   Barcode,
   Camera,
@@ -86,6 +88,8 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
   onCommitSession,
 }) => {
   const isShipment = mode === 'SHIPMENT';
+  const isOutbound = mode === 'OUTBOUND';
+  const isDeltaMode = isShipment || isOutbound;
 
   const [step, setStep] = useState<'ENTRY' | 'REVIEW' | 'DONE'>('ENTRY');
   const [draft, setDraft] = useState<SessionDraft>(() => createEmptyDraft(mode));
@@ -269,7 +273,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
       const key = makeEntryKey(product.id, pkg.koliId);
       setDraft((prev) => {
         const nextEntries = { ...prev.entries };
-        if (nextQty === null || (isShipment && nextQty <= 0)) {
+        if (nextQty === null || (isDeltaMode && nextQty <= 0)) {
           delete nextEntries[key];
         } else {
           const safeQty = Math.max(0, Math.floor(nextQty));
@@ -290,7 +294,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
       });
       setLastTouchedKey(key);
     },
-    [isShipment]
+    [isDeltaMode]
   );
 
   const applyScannedMatch = useCallback(
@@ -320,14 +324,23 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
 
       soundEffects.playSuccessBeep();
       setLastTouchedKey(key);
-      setFeedback({
-        type: 'success',
-        text: isShipment
-          ? `${match.product.name} · Koli ${match.pkg.koliIndex} (+1 → ${nextDisplayQty})`
-          : `${match.product.name} · Koli ${match.pkg.koliIndex} (Sayım: ${nextDisplayQty} / Eski: ${match.pkg.quantity})`,
-      });
+      if (isOutbound && nextDisplayQty > match.pkg.quantity) {
+        setFeedback({
+          type: 'warning',
+          text: `${match.product.name} · Koli ${match.pkg.koliIndex} (−${nextDisplayQty} istendi, mevcut: ${match.pkg.quantity} → 0'a inecek)`,
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          text: isShipment
+            ? `${match.product.name} · Koli ${match.pkg.koliIndex} (+1 → ${nextDisplayQty})`
+            : isOutbound
+            ? `${match.product.name} · Koli ${match.pkg.koliIndex} (−1 → Çıkış: ${nextDisplayQty}, Kalan: ${Math.max(0, match.pkg.quantity - nextDisplayQty)})`
+            : `${match.product.name} · Koli ${match.pkg.koliIndex} (Sayım: ${nextDisplayQty} / Eski: ${match.pkg.quantity})`,
+        });
+      }
     },
-    [isShipment]
+    [isShipment, isOutbound]
   );
 
   const handleBarcodeScanned = useCallback(
@@ -474,13 +487,18 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
   };
 
   const entrySummary = useMemo(
-    () => computeEntrySummary(packageQtyLookup, draft),
-    [packageQtyLookup, draft]
+    () => computeEntrySummary(packageQtyLookup, draft, products),
+    [packageQtyLookup, draft, products]
+  );
+
+  const outboundIntegrityMap = useMemo(
+    () => (isOutbound ? computeOutboundProductIntegrityMap(products, draft) : new Map()),
+    [isOutbound, products, draft]
   );
 
   const enteredItems = useMemo<PackageRef[]>(() => {
     const entries = Object.entries(draft.entries)
-      .filter(([, entry]) => (!isShipment ? true : entry.qty > 0))
+      .filter(([, entry]) => (isDeltaMode ? entry.qty > 0 : true))
       .sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt));
 
     const list: PackageRef[] = [];
@@ -489,7 +507,25 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
       if (ref) list.push(ref);
     }
     return list;
-  }, [draft.entries, packageLookup, isShipment]);
+  }, [draft.entries, packageLookup, isDeltaMode]);
+
+  const outboundGroupedEntries = useMemo(() => {
+    if (!isOutbound) return [];
+    const groups = new Map<string, { product: Product; items: PackageRef[] }>();
+    for (const ref of enteredItems) {
+      const existing = groups.get(ref.product.id);
+      if (existing) {
+        existing.items.push(ref);
+      } else {
+        groups.set(ref.product.id, { product: ref.product, items: [ref] });
+      }
+    }
+    return Array.from(groups.values()).map((g) => ({
+      ...g,
+      items: g.items.sort((a, b) => a.pkg.koliIndex - b.pkg.koliIndex),
+      integrity: outboundIntegrityMap.get(g.product.id),
+    }));
+  }, [isOutbound, enteredItems, outboundIntegrityMap]);
 
   const trimmedSearch = searchTerm.trim();
   const searchMatches = useMemo<{ items: PackageRef[]; total: number }>(() => {
@@ -579,11 +615,18 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
 
   if (!isOpen) return null;
 
-  const accentBg = isShipment ? 'bg-emerald-600' : 'bg-blue-600';
-  const accentHover = isShipment ? 'hover:bg-emerald-500' : 'hover:bg-blue-500';
-  const accentText = isShipment ? 'text-emerald-700' : 'text-blue-700';
+  const headerBg = isOutbound ? 'bg-rose-950' : 'bg-slate-900';
+  const accentBg = isShipment ? 'bg-emerald-600' : isOutbound ? 'bg-rose-600' : 'bg-blue-600';
+  const accentHover = isShipment
+    ? 'hover:bg-emerald-500'
+    : isOutbound
+    ? 'hover:bg-rose-500'
+    : 'hover:bg-blue-500';
+  const accentText = isShipment ? 'text-emerald-700' : isOutbound ? 'text-rose-700' : 'text-blue-700';
   const accentLightBg = isShipment
     ? 'bg-emerald-50 border-emerald-200'
+    : isOutbound
+    ? 'bg-rose-50 border-rose-200'
     : 'bg-blue-50 border-blue-200';
 
   const renderEntryRow = ({ product, pkg }: PackageRef) => {
@@ -596,24 +639,38 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
 
     const currentQty = pkg.quantity;
     const enteredQty = entry?.qty ?? 0;
-    const diff = isShipment ? enteredQty : isTouched ? enteredQty - currentQty : 0;
-    const newQty = isShipment ? currentQty + enteredQty : isTouched ? enteredQty : currentQty;
+    const willClampToZero = isOutbound && isTouched && enteredQty > currentQty;
+    const actualDeduct = isOutbound ? Math.min(currentQty, enteredQty) : 0;
+    const diff = isShipment ? enteredQty : isOutbound ? -actualDeduct : isTouched ? enteredQty - currentQty : 0;
+    const newQty = isShipment
+      ? currentQty + enteredQty
+      : isOutbound
+      ? Math.max(0, currentQty - enteredQty)
+      : isTouched
+      ? enteredQty
+      : currentQty;
 
     return (
       <div
         key={key}
         className={`px-3 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors ${
-          isLastTouched
+          willClampToZero
+            ? 'bg-orange-50/70'
+            : isLastTouched
             ? isShipment
               ? 'bg-emerald-50/70'
+              : isOutbound
+              ? 'bg-rose-50/70'
               : 'bg-blue-50/70'
             : 'bg-white'
         }`}
       >
         <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="text-sm font-semibold text-slate-900 truncate">
-            {product.name}
-          </div>
+          {(!isOutbound || trimmedSearch) && (
+            <div className="text-sm font-semibold text-slate-900 truncate">
+              {product.name}
+            </div>
+          )}
           <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span className="font-medium text-slate-700">
               Koli {pkg.koliIndex}/{product.packages.length}
@@ -635,7 +692,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
           </div>
           <div className="text-xs flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums pt-0.5">
             <span className="text-slate-500">
-              {isShipment ? 'Mevcut:' : 'Eski:'}{' '}
+              {isDeltaMode ? 'Mevcut:' : 'Eski:'}{' '}
               <strong className="text-slate-900">{currentQty}</strong>
             </span>
             {isShipment ? (
@@ -643,6 +700,24 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                 <span className="text-emerald-700 font-bold">
                   → +{enteredQty} (Yeni: {newQty})
                 </span>
+              )
+            ) : isOutbound ? (
+              isTouched && (
+                <>
+                  <span
+                    className={`font-bold ${
+                      willClampToZero ? 'text-orange-700' : 'text-rose-700'
+                    }`}
+                  >
+                    → −{enteredQty} (Kalan: {newQty})
+                  </span>
+                  {willClampToZero && (
+                    <span className="inline-flex items-center gap-1 text-orange-800 font-sans font-semibold">
+                      <AlertTriangle className="w-3.5 h-3.5 text-orange-600" />
+                      Stok yetersiz · 0&apos;a inecek (fiili: −{actualDeduct})
+                    </span>
+                  )}
+                </>
               )
             ) : isTouched ? (
               <>
@@ -666,7 +741,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
         </div>
 
         <div className="flex items-center justify-end gap-1.5 shrink-0">
-          {!isShipment && (
+          {!isDeltaMode && (
             <>
               <button
                 type="button"
@@ -693,7 +768,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
               type="button"
               aria-label="Azalt"
               onClick={() => {
-                if (isShipment) {
+                if (isDeltaMode) {
                   updateDraftEntry(product, pkg, enteredQty <= 1 ? null : enteredQty - 1);
                 } else {
                   const base = isTouched ? enteredQty : currentQty;
@@ -709,8 +784,14 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
               type="number"
               min={0}
               inputMode="numeric"
-              aria-label={isShipment ? 'Gelen adet' : 'Sayılan adet'}
-              placeholder={isShipment ? '0' : '—'}
+              aria-label={
+                isShipment
+                  ? 'Gelen adet'
+                  : isOutbound
+                  ? 'Çıkacak adet'
+                  : 'Sayılan adet'
+              }
+              placeholder={isDeltaMode ? '0' : '—'}
               value={isTouched ? String(enteredQty) : ''}
               onChange={(e) => {
                 const raw = e.target.value;
@@ -720,17 +801,19 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                 }
                 const parsed = parseInt(raw, 10);
                 if (!Number.isNaN(parsed) && parsed >= 0) {
-                  updateDraftEntry(product, pkg, isShipment && parsed === 0 ? null : parsed);
+                  updateDraftEntry(product, pkg, isDeltaMode && parsed === 0 ? null : parsed);
                 }
               }}
-              className="w-14 min-h-[44px] sm:min-h-[40px] text-center font-mono tabular-nums text-sm font-bold text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-amber-50"
+              className={`w-14 min-h-[44px] sm:min-h-[40px] text-center font-mono tabular-nums text-sm font-bold border-x border-slate-200 focus:outline-none focus:bg-amber-50 ${
+                willClampToZero ? 'text-orange-700 bg-orange-50' : 'text-slate-900'
+              }`}
             />
 
             <button
               type="button"
               aria-label="Artır"
               onClick={() => {
-                if (isShipment) {
+                if (isDeltaMode) {
                   updateDraftEntry(product, pkg, enteredQty + 1);
                 } else {
                   const base = isTouched ? enteredQty : 0;
@@ -747,7 +830,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
             <button
               type="button"
               aria-label="Çıkar"
-              title={isShipment ? 'Listeden çıkar' : 'Sayımı geri al'}
+              title={isDeltaMode ? 'Listeden çıkar' : 'Sayımı geri al'}
               onClick={() => updateDraftEntry(product, pkg, null)}
               className="min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-[40px] rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition cursor-pointer"
             >
@@ -765,29 +848,39 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
         className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-0 sm:p-4"
         role="dialog"
         aria-modal="true"
-        aria-label={isShipment ? 'Sevkiyat Al' : 'Depo Sayım'}
+        aria-label={isShipment ? 'Sevkiyat Al' : isOutbound ? 'Sevkiyat Çıkar' : 'Depo Sayım'}
       >
         <div className="bg-white w-full h-full sm:h-[90vh] sm:max-w-4xl sm:rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
-          <header className="bg-slate-900 text-white px-4 sm:px-5 py-3 flex items-center justify-between gap-3 shrink-0">
+          <header className={`${headerBg} text-white px-4 sm:px-5 py-3 flex items-center justify-between gap-3 shrink-0`}>
             <div className="flex items-center gap-2.5 min-w-0">
               <div className={`p-1.5 rounded-lg ${accentBg} text-white shrink-0`}>
                 {isShipment ? (
                   <Truck className="w-4 h-4 sm:w-5 sm:h-5" />
+                ) : isOutbound ? (
+                  <PackageMinus className="w-4 h-4 sm:w-5 sm:h-5" />
                 ) : (
                   <ClipboardCheck className="w-4 h-4 sm:w-5 sm:h-5" />
                 )}
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm sm:text-base font-bold tracking-tight truncate">
-                  {isShipment ? 'Sevkiyat Al' : 'Depo Sayım'}
+                  {isShipment
+                    ? 'Sevkiyat Al'
+                    : isOutbound
+                    ? 'Sevkiyat Çıkar'
+                    : 'Depo Sayım'}
                 </h2>
                 <p className="text-[11px] sm:text-xs text-slate-300 truncate">
                   {step === 'ENTRY'
                     ? isShipment
-                      ? 'Barkod okutun veya arayarak adet girin'
-                      : 'Barkod okutun veya arayarak fiili stoku girin'
+                      ? 'Stok Girişi · Barkod okutun veya arayarak adet girin'
+                      : isOutbound
+                      ? 'Stok Çıkışı · Eksik Koli Korumalı'
+                      : 'Sayım Güncellemesi · Barkod okutun veya fiili stoku girin'
                     : step === 'REVIEW'
-                    ? 'İnceleme, rapor ve onay'
+                    ? isOutbound
+                      ? 'Son kontrol, eksik koli denetimi ve çıkış onayı'
+                      : 'İnceleme, rapor ve onay'
                     : 'Tamamlandı'}
                 </p>
               </div>
@@ -1019,6 +1112,8 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     placeholder={
                       isShipment
                         ? 'İrsaliye no / tedarikçi notu (isteğe bağlı)'
+                        : isOutbound
+                        ? 'Müşteri / irsaliye / araç plakası (isteğe bağlı)'
                         : 'Sayım dönemi / raf notu (isteğe bağlı)'
                     }
                     className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-500"
@@ -1146,12 +1241,107 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     <p className="text-sm font-semibold text-slate-800">
                       {isShipment
                         ? 'Henüz sevkiyat kalemi eklenmedi.'
+                        : isOutbound
+                        ? 'Henüz çıkış yapılacak koli eklenmedi.'
                         : 'Henüz sayılan ürün yok.'}
                     </p>
                     <p className="text-xs text-slate-500 leading-relaxed">
                       Başlamak için barkod okutun veya yukarıdaki arama kutusundan ürün / koli arayın.
                     </p>
                   </div>
+                ) : isOutbound ? (
+                  <>
+                    <div className="px-4 sm:px-5 py-2 bg-rose-50/70 border-b border-rose-200 flex items-center justify-between text-xs font-semibold text-rose-900 sticky top-0 z-10">
+                      <span>Çıkış Listesi ({enteredItems.length} koli)</span>
+                      {entrySummary.incompleteProductCount > 0 && (
+                        <span className="inline-flex items-center gap-1 text-orange-800 font-semibold">
+                          <AlertTriangle className="w-3.5 h-3.5 text-orange-600" />
+                          {entrySummary.incompleteProductCount} eksik / dengesiz
+                        </span>
+                      )}
+                    </div>
+                    <div className="divide-y divide-slate-200">
+                      {outboundGroupedEntries.map(({ product, items, integrity }) => {
+                        const isComplete = integrity?.integrityStatus === 'COMPLETE';
+                        const hasMissing = integrity?.integrityStatus === 'MISSING_BOX';
+                        const isUnbalanced = integrity?.integrityStatus === 'UNBALANCED_QTY';
+                        return (
+                          <div key={product.id} className="bg-white">
+                            <div
+                              className={`px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 border-b ${
+                                hasMissing || isUnbalanced
+                                  ? 'bg-orange-50/90 border-orange-200'
+                                  : 'bg-slate-50 border-slate-100'
+                              }`}
+                            >
+                              <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                                <span className="text-sm font-bold text-slate-900 truncate">
+                                  {product.name}
+                                </span>
+                                {isComplete && integrity && (
+                                  <span className="text-emerald-700 font-semibold font-mono tabular-nums">
+                                    · Tam: {integrity.includedKoliCount}/{integrity.expectedKoliCount}{' '}
+                                    koli (×{integrity.minQty})
+                                  </span>
+                                )}
+                                {hasMissing && integrity && (
+                                  <span className="inline-flex items-center gap-1 text-orange-800 font-semibold">
+                                    <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                                    Eksik: {integrity.includedKoliCount}/{integrity.expectedKoliCount}{' '}
+                                    koli ({integrity.missingPackages.length} eksik)
+                                  </span>
+                                )}
+                                {isUnbalanced && integrity && (
+                                  <span className="inline-flex items-center gap-1 text-orange-800 font-semibold">
+                                    <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                                    Dengesiz adet ({integrity.minQty}–{integrity.maxQty})
+                                  </span>
+                                )}
+                              </div>
+                              {hasMissing && integrity && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {integrity.missingPackages.slice(0, 3).map((m) => {
+                                    const fullPkg = product.packages.find(
+                                      (p) => p.koliId === m.koliId
+                                    );
+                                    if (!fullPkg) return null;
+                                    return (
+                                      <button
+                                        key={m.koliId}
+                                        type="button"
+                                        onClick={() => {
+                                          updateDraftEntry(
+                                            product,
+                                            fullPkg,
+                                            integrity.suggestedFillQty
+                                          );
+                                          setFeedback({
+                                            type: 'success',
+                                            text: `${product.name} · Koli ${fullPkg.koliIndex} eklendi (−${integrity.suggestedFillQty})`,
+                                          });
+                                        }}
+                                        className="min-h-[32px] px-2.5 rounded-lg bg-white hover:bg-orange-100 border border-orange-300 text-[11px] font-semibold text-orange-900 transition cursor-pointer whitespace-nowrap"
+                                      >
+                                        + Koli {m.koliIndex} Ekle
+                                      </button>
+                                    );
+                                  })}
+                                  {integrity.missingPackages.length > 3 && (
+                                    <span className="text-[11px] text-orange-800 font-medium">
+                                      +{integrity.missingPackages.length - 3} koli daha
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <div className="divide-y divide-slate-100">
+                              {items.map(renderEntryRow)}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
                 ) : (
                   <>
                     <div className="px-4 sm:px-5 py-2 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700 sticky top-0 z-10">
@@ -1173,6 +1363,19 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                       {' '}
                       · +{entrySummary.totalIncomingUnits}
                     </span>
+                  ) : isOutbound ? (
+                    <>
+                      <span className="text-rose-700 font-bold">
+                        {' '}
+                        · −{entrySummary.totalOutgoingUnits}
+                      </span>
+                      {entrySummary.incompleteProductCount > 0 && (
+                        <span className="text-orange-700 font-semibold font-sans">
+                          {' '}
+                          · {entrySummary.incompleteProductCount} eksik
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <span
                       className={`font-bold ${
@@ -1252,9 +1455,69 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                 <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 text-xs text-amber-900 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
                   <span>
-                    Sayım sırasında <strong>{reviewReportData.stats.driftedBoxCount}</strong> kolinin
-                    canlı stoku değişti. Farklar güncel stok değerine göre yeniden hesaplandı.
+                    İşlem sırasında <strong>{reviewReportData.stats.driftedBoxCount}</strong> kolinin
+                    canlı stoku değişti. Değerler güncel stok durumuna göre yeniden hesaplandı.
                   </span>
+                </div>
+              )}
+
+              {isOutbound && reviewReportData.stats.incompleteProductCount > 0 && (
+                <div className="bg-orange-50 border border-orange-300 rounded-xl p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-orange-950">
+                      <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0" />
+                      <span>
+                        Eksik koli / dengesiz adet uyarısı ({reviewReportData.stats.incompleteProductCount} ürün)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReviewFilter('INCOMPLETE_ONLY')}
+                      className="text-xs font-semibold text-orange-800 hover:text-orange-950 underline underline-offset-2 cursor-pointer"
+                    >
+                      Sadece bunları göster
+                    </button>
+                  </div>
+                  <ul className="space-y-1 text-xs text-orange-900">
+                    {(reviewReportData.incompleteProducts || []).map((item) => (
+                      <li key={item.productId}>
+                        <strong>{item.productName}</strong>:{' '}
+                        {item.integrityStatus === 'MISSING_BOX' ? (
+                          <>
+                            {item.includedKoliCount}/{item.expectedKoliCount} koli okutuldu. Eksik:{' '}
+                            {item.missingPackages
+                              .map((m) => `Koli ${m.koliIndex} (${m.name})`)
+                              .join(', ')}
+                          </>
+                        ) : (
+                          <>
+                            Tüm koliler eklendi ama çıkış adetleri eşit değil ({item.minQty}–
+                            {item.maxQty} arası).
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {isOutbound && reviewReportData.stats.clampedBoxCount > 0 && (
+                <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span>
+                      <strong>{reviewReportData.stats.clampedBoxCount}</strong> kolide çıkış adedi
+                      mevcut stoktan fazla. Bu koliler eksiye düşmeyecek, stok{' '}
+                      <strong>0</strong> olarak güncellenecektir.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReviewFilter('CLAMP_ZERO_ONLY')}
+                    className="font-semibold text-amber-900 hover:text-amber-950 underline underline-offset-2 cursor-pointer shrink-0"
+                  >
+                    Göster
+                  </button>
                 </div>
               )}
 
@@ -1281,6 +1544,79 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                       <div className="text-xs text-emerald-800">Eklenecek</div>
                       <div className="text-xl font-bold font-mono tabular-nums text-emerald-700">
                         +{reviewReportData.stats.totalIncomingUnits}
+                      </div>
+                    </div>
+                  </>
+                ) : isOutbound ? (
+                  <>
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                      <div className="text-xs text-slate-500">Ürün</div>
+                      <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
+                        {reviewReportData.stats.affectedProductCount}
+                      </div>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                      <div className="text-xs text-slate-500">Koli</div>
+                      <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
+                        {reviewReportData.stats.affectedPackageCount}
+                      </div>
+                    </div>
+                    <div className="bg-rose-50 border border-rose-200 rounded-xl p-3">
+                      <div className="text-xs text-rose-800">Fiili Düşüş</div>
+                      <div className="text-xl font-bold font-mono tabular-nums text-rose-700">
+                        −{reviewReportData.stats.totalOutgoingUnits}
+                      </div>
+                    </div>
+                    <div
+                      className={`border rounded-xl p-3 ${
+                        reviewReportData.stats.incompleteProductCount > 0
+                          ? 'bg-orange-50 border-orange-300'
+                          : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div
+                        className={`text-xs ${
+                          reviewReportData.stats.incompleteProductCount > 0
+                            ? 'text-orange-800'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        Eksik / Dengesiz
+                      </div>
+                      <div
+                        className={`text-xl font-bold font-mono tabular-nums ${
+                          reviewReportData.stats.incompleteProductCount > 0
+                            ? 'text-orange-700'
+                            : 'text-slate-800'
+                        }`}
+                      >
+                        {reviewReportData.stats.incompleteProductCount}
+                      </div>
+                    </div>
+                    <div
+                      className={`border rounded-xl p-3 col-span-2 sm:col-span-1 ${
+                        reviewReportData.stats.clampedBoxCount > 0
+                          ? 'bg-amber-50 border-amber-300'
+                          : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div
+                        className={`text-xs ${
+                          reviewReportData.stats.clampedBoxCount > 0
+                            ? 'text-amber-900'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        0&apos;a İnecek Koli
+                      </div>
+                      <div
+                        className={`text-xl font-bold font-mono tabular-nums ${
+                          reviewReportData.stats.clampedBoxCount > 0
+                            ? 'text-amber-800'
+                            : 'text-slate-800'
+                        }`}
+                      >
+                        {reviewReportData.stats.clampedBoxCount}
                       </div>
                     </div>
                   </>
@@ -1364,7 +1700,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                   )}
                 </div>
 
-                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
                   <button
                     type="button"
                     onClick={() => setReviewFilter('COUNTED_ONLY')}
@@ -1374,9 +1710,35 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {isShipment ? 'Gelenler' : 'Sayılanlar'}
+                    {isShipment ? 'Gelenler' : isOutbound ? 'Çıkacaklar' : 'Sayılanlar'}
                   </button>
-                  {!isShipment && (
+                  {isOutbound && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setReviewFilter('INCOMPLETE_ONLY')}
+                        className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                          reviewFilter === 'INCOMPLETE_ONLY'
+                            ? 'bg-white text-orange-800 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Eksik / Dengesiz
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReviewFilter('CLAMP_ZERO_ONLY')}
+                        className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                          reviewFilter === 'CLAMP_ZERO_ONLY'
+                            ? 'bg-white text-amber-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        0&apos;a İnecek
+                      </button>
+                    </>
+                  )}
+                  {mode === 'COUNT' && (
                     <button
                       type="button"
                       onClick={() => setReviewFilter('DIFF_ONLY')}
@@ -1412,13 +1774,24 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                         <th className="text-left font-semibold px-3 py-2.5">Kategori</th>
                         <th className="text-center font-semibold px-3 py-2.5">Koli</th>
                         <th className="text-right font-semibold px-3 py-2.5">
-                          {isShipment ? 'Mevcut' : 'Eski'}
+                          {isDeltaMode ? 'Mevcut' : 'Eski'}
+                        </th>
+                        {isOutbound && (
+                          <th className="text-right font-semibold px-3 py-2.5">İstenen</th>
+                        )}
+                        <th className="text-right font-semibold px-3 py-2.5">
+                          {isShipment
+                            ? 'Gelen (+)'
+                            : isOutbound
+                            ? 'Düşülen (−)'
+                            : 'Yeni Sayım'}
                         </th>
                         <th className="text-right font-semibold px-3 py-2.5">
-                          {isShipment ? 'Gelen (+)' : 'Yeni Sayım'}
-                        </th>
-                        <th className="text-right font-semibold px-3 py-2.5">
-                          {isShipment ? 'Yeni Toplam' : 'Fark'}
+                          {isShipment
+                            ? 'Yeni Toplam'
+                            : isOutbound
+                            ? 'Kalan'
+                            : 'Fark'}
                         </th>
                         <th className="text-center font-semibold px-3 py-2.5">Takım (E→Y)</th>
                         <th className="text-center font-semibold px-3 py-2.5">Durum</th>
@@ -1427,7 +1800,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     <tbody className="divide-y divide-slate-200">
                       {reviewReportData.productRows.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="text-center py-8 text-slate-500">
+                          <td colSpan={9} className="text-center py-8 text-slate-500">
                             Bu filtreye uygun ürün bulunamadı.
                           </td>
                         </tr>
@@ -1438,11 +1811,22 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                             className={
                               row.countedKoliCount === 0
                                 ? 'text-slate-400 bg-white'
+                                : isOutbound &&
+                                  (row.integrityStatus === 'MISSING_BOX' ||
+                                    row.integrityStatus === 'UNBALANCED_QTY')
+                                ? 'text-slate-900 bg-orange-50/50 hover:bg-orange-50'
                                 : 'text-slate-800 bg-white hover:bg-slate-50'
                             }
                           >
                             <td className="px-3 py-2.5 font-semibold text-slate-900">
-                              {row.productName}
+                              <div>{row.productName}</div>
+                              {isOutbound &&
+                                row.missingPackageNames &&
+                                row.missingPackageNames.length > 0 && (
+                                  <div className="text-[11px] font-normal text-orange-700 mt-0.5">
+                                    Eksik: {row.missingPackageNames.join(', ')}
+                                  </div>
+                                )}
                             </td>
                             <td className="px-3 py-2.5">{row.category}</td>
                             <td className="px-3 py-2.5 text-center font-mono tabular-nums">
@@ -1451,14 +1835,27 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                             <td className="px-3 py-2.5 text-right font-mono tabular-nums">
                               {row.oldTotal}
                             </td>
+                            {isOutbound && (
+                              <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                                {row.totalRequestedOut ?? 0}
+                              </td>
+                            )}
                             <td
                               className={`px-3 py-2.5 text-right font-mono tabular-nums ${
-                                isShipment && row.diffTotal > 0 ? 'font-bold text-emerald-700' : ''
+                                isShipment && row.diffTotal > 0
+                                  ? 'font-bold text-emerald-700'
+                                  : isOutbound && (row.totalActualOut ?? 0) > 0
+                                  ? 'font-bold text-rose-700'
+                                  : ''
                               }`}
                             >
                               {isShipment
                                 ? row.diffTotal > 0
                                   ? `+${row.diffTotal}`
+                                  : '0'
+                                : isOutbound
+                                ? (row.totalActualOut ?? 0) > 0
+                                  ? `−${row.totalActualOut}`
                                   : '0'
                                 : row.countedKoliCount > 0
                                 ? row.newTotal
@@ -1466,7 +1863,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                             </td>
                             <td
                               className={`px-3 py-2.5 text-right font-mono tabular-nums font-bold ${
-                                !isShipment
+                                mode === 'COUNT'
                                   ? row.countedKoliCount === 0
                                     ? 'text-slate-400'
                                     : row.diffTotal > 0
@@ -1477,7 +1874,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                                   : 'text-slate-900'
                               }`}
                             >
-                              {isShipment
+                              {isDeltaMode
                                 ? row.newTotal
                                 : row.countedKoliCount > 0
                                 ? formatSigned(row.diffTotal)
@@ -1486,7 +1883,18 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                             <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
                               {row.oldCompleteSets} → {row.newCompleteSets}
                             </td>
-                            <td className="px-3 py-2.5 text-center font-medium whitespace-nowrap">
+                            <td
+                              className={`px-3 py-2.5 text-center font-medium whitespace-nowrap ${
+                                isOutbound &&
+                                (row.statusText === 'Eksik Koli' ||
+                                  row.statusText === 'Dengesiz Adet' ||
+                                  row.statusText === "0'a İnecek")
+                                  ? 'text-orange-700 font-semibold'
+                                  : isOutbound && row.statusText === 'Tam Takım'
+                                  ? 'text-emerald-700 font-semibold'
+                                  : ''
+                              }`}
+                            >
                               {row.statusText}
                             </td>
                           </tr>
@@ -1502,13 +1910,24 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                         <th className="text-left font-semibold px-3 py-2.5">Koli</th>
                         <th className="text-left font-semibold px-3 py-2.5">Barkod</th>
                         <th className="text-right font-semibold px-3 py-2.5">
-                          {isShipment ? 'Mevcut' : 'Eski'}
+                          {isDeltaMode ? 'Mevcut' : 'Eski'}
+                        </th>
+                        {isOutbound && (
+                          <th className="text-right font-semibold px-3 py-2.5">İstenen</th>
+                        )}
+                        <th className="text-right font-semibold px-3 py-2.5">
+                          {isShipment
+                            ? 'Gelen (+)'
+                            : isOutbound
+                            ? 'Düşülen (−)'
+                            : 'Yeni Sayım'}
                         </th>
                         <th className="text-right font-semibold px-3 py-2.5">
-                          {isShipment ? 'Gelen (+)' : 'Yeni Sayım'}
-                        </th>
-                        <th className="text-right font-semibold px-3 py-2.5">
-                          {isShipment ? 'Yeni Stok' : 'Fark'}
+                          {isShipment
+                            ? 'Yeni Stok'
+                            : isOutbound
+                            ? 'Kalan'
+                            : 'Fark'}
                         </th>
                         <th className="text-center font-semibold px-3 py-2.5">Durum</th>
                       </tr>
@@ -1516,7 +1935,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     <tbody className="divide-y divide-slate-200">
                       {reviewReportData.packageRows.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="text-center py-8 text-slate-500">
+                          <td colSpan={8} className="text-center py-8 text-slate-500">
                             Bu filtreye uygun koli bulunamadı.
                           </td>
                         </tr>
@@ -1526,7 +1945,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                             key={`${row.productId}::${row.koliId}`}
                             className={
                               !row.isCounted
-                                ? 'text-slate-400 bg-white'
+                                ? isOutbound && row.statusText === 'Eksik Koli'
+                                  ? 'text-orange-900 bg-orange-50/40'
+                                  : 'text-slate-400 bg-white'
+                                : row.willClampToZero
+                                ? 'text-slate-900 bg-amber-50/50 hover:bg-amber-50'
                                 : 'text-slate-800 bg-white hover:bg-slate-50'
                             }
                           >
@@ -1547,22 +1970,39 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                             <td className="px-3 py-2.5 text-right font-mono tabular-nums">
                               {row.oldQty}
                             </td>
+                            {isOutbound && (
+                              <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                                {row.isCounted ? row.requestedQty ?? 0 : '-'}
+                              </td>
+                            )}
                             <td
                               className={`px-3 py-2.5 text-right font-mono tabular-nums ${
-                                isShipment && row.enteredQty ? 'font-bold text-emerald-700' : ''
+                                isShipment && row.enteredQty
+                                  ? 'font-bold text-emerald-700'
+                                  : isOutbound && row.actualChange
+                                  ? row.willClampToZero
+                                    ? 'font-bold text-orange-700'
+                                    : 'font-bold text-rose-700'
+                                  : ''
                               }`}
                             >
                               {isShipment
                                 ? row.enteredQty
                                   ? `+${row.enteredQty}`
                                   : '0'
+                                : isOutbound
+                                ? row.isCounted
+                                  ? row.actualChange
+                                    ? `−${row.actualChange}`
+                                    : '0'
+                                  : '-'
                                 : row.isCounted
                                 ? row.enteredQty ?? 0
                                 : '-'}
                             </td>
                             <td
                               className={`px-3 py-2.5 text-right font-mono tabular-nums font-bold ${
-                                !isShipment
+                                mode === 'COUNT'
                                   ? !row.isCounted
                                     ? 'text-slate-400'
                                     : row.diff > 0
@@ -1573,13 +2013,20 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                                   : 'text-slate-900'
                               }`}
                             >
-                              {isShipment
+                              {isDeltaMode
                                 ? row.newQty
                                 : row.isCounted
                                 ? formatSigned(row.diff)
                                 : '-'}
                             </td>
-                            <td className="px-3 py-2.5 text-center font-medium whitespace-nowrap">
+                            <td
+                              className={`px-3 py-2.5 text-center font-medium whitespace-nowrap ${
+                                isOutbound &&
+                                (row.willClampToZero || row.statusText === 'Eksik Koli')
+                                  ? 'text-orange-700 font-semibold'
+                                  : ''
+                              }`}
+                            >
                               {row.statusText}
                             </td>
                           </tr>
@@ -1590,7 +2037,15 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                 )}
               </div>
 
-              <div className="bg-slate-50 border border-slate-300 rounded-xl p-4 space-y-3">
+              <div
+                className={`border rounded-xl p-4 space-y-3 ${
+                  isOutbound &&
+                  (reviewReportData.stats.incompleteProductCount > 0 ||
+                    reviewReportData.stats.clampedBoxCount > 0)
+                    ? 'bg-orange-50/70 border-orange-300'
+                    : 'bg-slate-50 border-slate-300'
+                }`}
+              >
                 <div className="text-xs sm:text-sm text-slate-700">
                   {isShipment ? (
                     <>
@@ -1600,6 +2055,32 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                         +{reviewReportData.stats.totalIncomingUnits}
                       </strong>{' '}
                       adet eklenecektir.
+                    </>
+                  ) : isOutbound ? (
+                    <>
+                      <strong>{reviewReportData.stats.affectedPackageCount}</strong> koliden toplam{' '}
+                      <strong className="text-rose-700 font-mono tabular-nums">
+                        −{reviewReportData.stats.totalOutgoingUnits}
+                      </strong>{' '}
+                      adet düşülecektir.
+                      {reviewReportData.stats.incompleteProductCount > 0 && (
+                        <>
+                          {' '}
+                          <strong className="text-orange-800">
+                            {reviewReportData.stats.incompleteProductCount} üründe eksik koli /
+                            dengesiz adet
+                          </strong>{' '}
+                          uyarısı bulunuyor.
+                        </>
+                      )}
+                      {reviewReportData.stats.clampedBoxCount > 0 && (
+                        <>
+                          {' '}
+                          <strong className="text-amber-900">
+                            {reviewReportData.stats.clampedBoxCount} koli 0&apos;a çekilecek.
+                          </strong>
+                        </>
+                      )}
                     </>
                   ) : (
                     <>
@@ -1627,6 +2108,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                   <span>
                     {isShipment
                       ? 'Listeyi gözden geçirdim, bu adetlerin stoka eklenmesini onaylıyorum.'
+                      : isOutbound
+                      ? reviewReportData.stats.incompleteProductCount > 0 ||
+                        reviewReportData.stats.clampedBoxCount > 0
+                        ? 'Eksik koli / stok uyarısını gördüm, yine de listelenen ürünlerin stoktan düşülmesini onaylıyorum.'
+                        : 'Çıkış listesini kontrol ettim, stoktan düşülmesini onaylıyorum.'
                       : 'Listeyi gözden geçirdim, stokların yeni sayım değerleriyle güncellenmesini onaylıyorum.'}
                   </span>
                 </label>
@@ -1648,7 +2134,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
-                      {isShipment ? 'Onayla ve Stoğa Ekle' : 'Onayla ve Stoku Güncelle'}
+                      {isShipment
+                        ? 'Onayla ve Stoğa Ekle'
+                        : isOutbound
+                        ? 'Onayla ve Stoktan Düş'
+                        : 'Onayla ve Stoku Güncelle'}
                     </span>
                   </button>
                 </div>
@@ -1660,14 +2150,22 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
             <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10 text-center space-y-5">
               <div
                 className={`p-4 rounded-2xl ${
-                  isShipment ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'
+                  isShipment
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : isOutbound
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-blue-100 text-blue-700'
                 }`}
               >
                 <CheckCircle2 className="w-10 h-10" />
               </div>
               <div className="space-y-1.5 max-w-md">
                 <h3 className="text-xl font-bold text-slate-900">
-                  {isShipment ? 'Sevkiyat stoğa eklendi' : 'Depo sayımı stoğa işlendi'}
+                  {isShipment
+                    ? 'Sevkiyat stoğa eklendi'
+                    : isOutbound
+                    ? 'Sevkiyat stoktan düşüldü'
+                    : 'Depo sayımı stoğa işlendi'}
                 </h3>
                 <p className="text-sm text-slate-600">
                   <strong>{committedReport.stats.affectedProductCount}</strong> ürün ·{' '}
@@ -1679,6 +2177,17 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                       <strong className="font-mono tabular-nums text-emerald-700">
                         +{committedReport.stats.totalIncomingUnits}
                       </strong>
+                    </>
+                  ) : isOutbound ? (
+                    <>
+                      {' '}
+                      Fiili düşüş:{' '}
+                      <strong className="font-mono tabular-nums text-rose-700">
+                        −{committedReport.stats.totalOutgoingUnits}
+                      </strong>
+                      {committedReport.stats.clampedBoxCount > 0 && (
+                        <> · {committedReport.stats.clampedBoxCount} koli 0&apos;a çekildi</>
+                      )}
                     </>
                   ) : (
                     <>
@@ -1735,7 +2244,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                   className="min-h-[44px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-sm font-semibold text-slate-700 flex items-center gap-2 cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  <span>Yeni Oturum</span>
+                  <span>{isOutbound ? 'Yeni Çıkış' : 'Yeni Oturum'}</span>
                 </button>
                 <button
                   type="button"
