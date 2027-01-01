@@ -1,31 +1,42 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Product, PackageItem, StockLogItem, ScanActionType } from './types';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue, lazy, Suspense } from 'react';
+import { Product, PackageItem, StockLogItem, ScanActionType, CompleteSetStatus } from './types';
 import {
   loadProductsFromStorage,
   saveProductsToStorage,
   loadLogsFromStorage,
   saveLogsToStorage,
-  loadCategoriesFromStorage,
 } from './lib/storage';
 import {
   calculateCompleteSet,
-  calculateWarehouseStats,
   buildSharedBarcodeMap,
   normalizeBarcode,
 } from './lib/setCalculator';
 import { Navbar } from './components/Navbar';
 import { ProductCard } from './components/ProductCard';
-import { QuickScanModal } from './components/QuickScanModal';
-import { BarcodePrintModal } from './components/BarcodePrintModal';
-import { AddProductModal } from './components/AddProductModal';
-import { StockAdjustModal } from './components/StockAdjustModal';
-import { StockHistoryModal } from './components/StockHistoryModal';
-import { CategoryManagerModal } from './components/CategoryManagerModal';
-import { ExportModal } from './components/ExportModal';
-import { ExcelImportModal } from './components/ExcelImportModal';
-import { DeleteManagerModal } from './components/DeleteManagerModal';
-import { StockSessionModal } from './components/StockSessionModal';
-import { StockStatusReportModal } from './components/StockStatusReportModal';
+const QuickScanModal = lazy(() =>
+  import('./components/QuickScanModal').then((m) => ({ default: m.QuickScanModal }))
+);
+const AddProductModal = lazy(() =>
+  import('./components/AddProductModal').then((m) => ({ default: m.AddProductModal }))
+);
+const StockAdjustModal = lazy(() =>
+  import('./components/StockAdjustModal').then((m) => ({ default: m.StockAdjustModal }))
+);
+const StockHistoryModal = lazy(() =>
+  import('./components/StockHistoryModal').then((m) => ({ default: m.StockHistoryModal }))
+);
+const ExcelImportModal = lazy(() =>
+  import('./components/ExcelImportModal').then((m) => ({ default: m.ExcelImportModal }))
+);
+const DeleteManagerModal = lazy(() =>
+  import('./components/DeleteManagerModal').then((m) => ({ default: m.DeleteManagerModal }))
+);
+const StockSessionModal = lazy(() =>
+  import('./components/StockSessionModal').then((m) => ({ default: m.StockSessionModal }))
+);
+const StockStatusReportModal = lazy(() =>
+  import('./components/StockStatusReportModal').then((m) => ({ default: m.StockStatusReportModal }))
+);
 import {
   SessionMode,
   SessionDraft,
@@ -44,8 +55,6 @@ import {
   PackageCheck,
   Boxes,
   AlertTriangle,
-  Tag,
-  History,
   Layers,
   CheckCircle2,
   Package,
@@ -60,9 +69,20 @@ export default function App() {
   const [logs, setLogs] = useState<StockLogItem[]>([]);
   const [activeSection, setActiveSection] = useState<'SEARCH' | 'MISSING' | 'READY'>('SEARCH');
 
-  // Refs to avoid stale closures in Firestore snapshot callback
+  // Refs to avoid stale closures in Firestore snapshot callback and stable callbacks
   const productsRef = useRef<Product[]>(products);
   const logsRef = useRef<StockLogItem[]>(logs);
+  const localSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasPendingLocalRef = useRef(false);
+  const hasPendingCloudRef = useRef(false);
+  const dirtyProductIdsRef = useRef<Set<string>>(new Set());
+  const deletedProductIdsRef = useRef<Set<string>>(new Set());
+  const cloudSyncInFlightRef = useRef(false);
+  const lastLocalMutationIsoRef = useRef<string | null>(null);
+  const lastSyncedTimestampRef = useRef<string | null>(null);
+  const lastRemoteTimestampRef = useRef<string | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
 
   useEffect(() => {
     productsRef.current = products;
@@ -74,7 +94,6 @@ export default function App() {
 
   // Search and Filtering
   const [searchTerm, setSearchTerm] = useState<string>('');
-  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [stockStatusFilter, setStockStatusFilter] = useState<'ALL' | 'READY' | 'INCOMPLETE'>('ALL');
   const [viewMode, setViewMode] = useState<'BOTH' | 'PRODUCT_ONLY' | 'PACKAGES_ONLY'>('BOTH');
   const [expandedProductIds, setExpandedProductIds] = useState<Set<string>>(new Set());
@@ -85,12 +104,9 @@ export default function App() {
 
   // Modal visibility states
   const [isQuickScanOpen, setIsQuickScanOpen] = useState<boolean>(false);
-  const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState<boolean>(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
-  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState<boolean>(false);
-  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [isExcelImportOpen, setIsExcelImportOpen] = useState<boolean>(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
   const [activeSessionMode, setActiveSessionMode] = useState<SessionMode | null>(null);
@@ -104,13 +120,42 @@ export default function App() {
   const [hasCountDraft, setHasCountDraft] = useState<boolean>(() =>
     hasActiveDraft('COUNT')
   );
-  const [storedCategories, setStoredCategories] = useState(() => loadCategoriesFromStorage());
 
   // Selected items for Modals
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedPackage, setSelectedPackage] = useState<PackageItem | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [initialBarcodeForAdd, setInitialBarcodeForAdd] = useState<string | null>(null);
+
+  const executeCloudSync = useCallback(async () => {
+    if (cloudSyncInFlightRef.current || !hasPendingCloudRef.current) return;
+    cloudSyncInFlightRef.current = true;
+    const snapshotMutationIso = lastLocalMutationIsoRef.current;
+    const syncIso = snapshotMutationIso || new Date().toISOString();
+    const snapshotProducts = productsRef.current;
+    const snapshotLogs = logsRef.current;
+
+    lastSyncedTimestampRef.current = syncIso;
+    const ok = await syncToFirebase(snapshotProducts, snapshotLogs, syncIso);
+    cloudSyncInFlightRef.current = false;
+
+    if (ok) {
+      setCloudSyncError(null);
+      if (lastLocalMutationIsoRef.current === snapshotMutationIso) {
+        hasPendingCloudRef.current = false;
+        dirtyProductIdsRef.current.clear();
+        deletedProductIdsRef.current.clear();
+      } else if (hasPendingCloudRef.current) {
+        // Newer local edits occurred while sync was in-flight; push latest state cleanly
+        void executeCloudSync();
+      }
+    } else {
+      hasPendingCloudRef.current = true;
+      setCloudSyncError(
+        'Bulut senkronizasyonu başarısız oldu; değişiklikler cihazınızda saklandı ve bağlantı kurulduğunda tekrar gönderilecek.'
+      );
+    }
+  }, []);
 
   // Load from local storage initially, then sync with Firebase in real time
   useEffect(() => {
@@ -126,8 +171,108 @@ export default function App() {
       (docSnapshot) => {
         if (docSnapshot.exists()) {
           const bulutData = docSnapshot.data();
-          const remoteProducts = bulutData.products || [];
-          const remoteLogs = bulutData.logs || [];
+          const remoteUpdatedAt =
+            typeof bulutData.sonGuncelleme === 'string' ? bulutData.sonGuncelleme : null;
+
+          // Fast path: skip expensive comparisons on unchanged snapshots or our own echoes
+          if (
+            remoteUpdatedAt &&
+            (remoteUpdatedAt === lastSyncedTimestampRef.current ||
+              remoteUpdatedAt === lastRemoteTimestampRef.current)
+          ) {
+            isInitialLocal = false;
+            return;
+          }
+
+          const remoteProducts: Product[] = Array.isArray(bulutData.products)
+            ? bulutData.products
+            : [];
+          const remoteLogs: StockLogItem[] = Array.isArray(bulutData.logs)
+            ? bulutData.logs
+            : [];
+
+          // Protect fresh un-synced local edits from being clobbered by remote snapshots
+          if (hasPendingCloudRef.current && lastLocalMutationIsoRef.current) {
+            if (!remoteUpdatedAt || remoteUpdatedAt < lastLocalMutationIsoRef.current) {
+              isInitialLocal = false;
+              return;
+            }
+
+            // Newer remote update arrived concurrently: merge rather than overwriting dirty local changes
+            const localById = new Map(productsRef.current.map((p) => [p.id, p]));
+            const mergedMap = new Map<string, Product>();
+
+            for (const rProd of remoteProducts) {
+              if (deletedProductIdsRef.current.has(rProd.id)) continue;
+              if (dirtyProductIdsRef.current.has(rProd.id)) {
+                const lProd = localById.get(rProd.id);
+                if (
+                  lProd &&
+                  (!rProd.updatedAt || (lProd.updatedAt && lProd.updatedAt >= rProd.updatedAt))
+                ) {
+                  mergedMap.set(rProd.id, lProd);
+                  continue;
+                }
+                dirtyProductIdsRef.current.delete(rProd.id);
+              }
+              mergedMap.set(rProd.id, rProd);
+            }
+
+            for (const dirtyId of dirtyProductIdsRef.current) {
+              if (deletedProductIdsRef.current.has(dirtyId) || mergedMap.has(dirtyId)) continue;
+              const lProd = localById.get(dirtyId);
+              if (lProd) {
+                mergedMap.set(dirtyId, lProd);
+              }
+            }
+
+            // Preserve local ordering for newly added local products, followed by merged items
+            const mergedProducts: Product[] = [];
+            const seenMergedIds = new Set<string>();
+            for (const lProd of productsRef.current) {
+              const chosen = mergedMap.get(lProd.id);
+              if (chosen && !seenMergedIds.has(chosen.id)) {
+                mergedProducts.push(chosen);
+                seenMergedIds.add(chosen.id);
+              }
+            }
+            for (const rProd of remoteProducts) {
+              const chosen = mergedMap.get(rProd.id);
+              if (chosen && !seenMergedIds.has(chosen.id)) {
+                mergedProducts.push(chosen);
+                seenMergedIds.add(chosen.id);
+              }
+            }
+
+            const seenLogIds = new Set<string>();
+            const mergedLogs: StockLogItem[] = [];
+            for (const log of [...logsRef.current, ...remoteLogs]) {
+              if (!seenLogIds.has(log.id)) {
+                seenLogIds.add(log.id);
+                mergedLogs.push(log);
+              }
+            }
+            mergedLogs.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+            const trimmedMergedLogs = mergedLogs.slice(0, 500);
+
+            productsRef.current = mergedProducts;
+            logsRef.current = trimmedMergedLogs;
+            setProducts(mergedProducts);
+            setLogs(trimmedMergedLogs);
+            saveProductsToStorage(mergedProducts);
+            saveLogsToStorage(trimmedMergedLogs);
+            lastRemoteTimestampRef.current = remoteUpdatedAt;
+            isInitialLocal = false;
+
+            if (cloudSyncTimerRef.current) {
+              clearTimeout(cloudSyncTimerRef.current);
+            }
+            cloudSyncTimerRef.current = setTimeout(() => {
+              cloudSyncTimerRef.current = null;
+              void executeCloudSync();
+            }, 400);
+            return;
+          }
 
           const isSameProducts =
             productsRef.current.length === remoteProducts.length &&
@@ -141,6 +286,7 @@ export default function App() {
                 JSON.stringify(productsRef.current) === JSON.stringify(remoteProducts)));
 
           if (!isSameProducts) {
+            productsRef.current = remoteProducts;
             setProducts(remoteProducts);
             saveProductsToStorage(remoteProducts);
           }
@@ -155,14 +301,18 @@ export default function App() {
                 JSON.stringify(logsRef.current) === JSON.stringify(remoteLogs)));
 
           if (!isSameLogs) {
+            logsRef.current = remoteLogs;
             setLogs(remoteLogs);
             saveLogsToStorage(remoteLogs);
           }
 
+          lastRemoteTimestampRef.current = remoteUpdatedAt;
           isInitialLocal = false;
         } else if (isInitialLocal) {
           // If Firestore is empty initially, seed it with local/demo data
-          syncToFirebase(loadedProducts, loadedLogs);
+          const seedIso = new Date().toISOString();
+          lastSyncedTimestampRef.current = seedIso;
+          void syncToFirebase(loadedProducts, loadedLogs, seedIso);
           isInitialLocal = false;
         }
       },
@@ -171,18 +321,101 @@ export default function App() {
       }
     );
 
-    return () => unsubscribe();
-  }, []);
+    const flushAllPending = () => {
+      if (localSaveTimerRef.current) {
+        clearTimeout(localSaveTimerRef.current);
+        localSaveTimerRef.current = null;
+      }
+      if (hasPendingLocalRef.current) {
+        hasPendingLocalRef.current = false;
+        saveProductsToStorage(productsRef.current);
+        saveLogsToStorage(logsRef.current);
+      }
+      if (cloudSyncTimerRef.current) {
+        clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      if (hasPendingCloudRef.current) {
+        void executeCloudSync();
+      }
+    };
 
-  // Helper to persist state both to LocalStorage and Firebase Cloud atomically
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushAllPending();
+      }
+    };
+
+    const handleOnline = () => {
+      if (hasPendingCloudRef.current) {
+        void executeCloudSync();
+      }
+    };
+
+    window.addEventListener('pagehide', flushAllPending);
+    window.addEventListener('beforeunload', flushAllPending);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('pagehide', flushAllPending);
+      window.removeEventListener('beforeunload', flushAllPending);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      flushAllPending();
+    };
+  }, [executeCloudSync]);
+
+  // Helper to persist state immediately in memory/UI, with coalesced LocalStorage & Firebase writes
   const persistProductsAndLogs = (newProducts: Product[], newLogs: StockLogItem[]) => {
+    const prevById = new Map(productsRef.current.map((p) => [p.id, p]));
+    const nextIds = new Set(newProducts.map((p) => p.id));
+    for (const prevProd of productsRef.current) {
+      if (!nextIds.has(prevProd.id)) {
+        deletedProductIdsRef.current.add(prevProd.id);
+        dirtyProductIdsRef.current.delete(prevProd.id);
+      }
+    }
+    for (const nextProd of newProducts) {
+      const prevProd = prevById.get(nextProd.id);
+      if (!prevProd || prevProd !== nextProd) {
+        dirtyProductIdsRef.current.add(nextProd.id);
+        deletedProductIdsRef.current.delete(nextProd.id);
+      }
+    }
+
+    const mutationIso = new Date().toISOString();
     productsRef.current = newProducts;
     logsRef.current = newLogs;
+    lastLocalMutationIsoRef.current = mutationIso;
+    hasPendingLocalRef.current = true;
+    hasPendingCloudRef.current = true;
+
     setProducts(newProducts);
     setLogs(newLogs);
-    saveProductsToStorage(newProducts);
-    saveLogsToStorage(newLogs);
-    syncToFirebase(newProducts, newLogs);
+
+    if (localSaveTimerRef.current) {
+      clearTimeout(localSaveTimerRef.current);
+    }
+    localSaveTimerRef.current = setTimeout(() => {
+      localSaveTimerRef.current = null;
+      if (hasPendingLocalRef.current) {
+        hasPendingLocalRef.current = false;
+        saveProductsToStorage(productsRef.current);
+        saveLogsToStorage(logsRef.current);
+      }
+    }, 150);
+
+    if (cloudSyncTimerRef.current) {
+      clearTimeout(cloudSyncTimerRef.current);
+    }
+    cloudSyncTimerRef.current = setTimeout(() => {
+      cloudSyncTimerRef.current = null;
+      if (hasPendingCloudRef.current) {
+        void executeCloudSync();
+      }
+    }, 800);
   };
 
   const persistProducts = (updatedProducts: Product[]) => {
@@ -844,118 +1077,260 @@ export default function App() {
     refreshDraftFlags();
   };
 
-  // Export CSV Modal
-  const handleExportCSV = () => {
-    setIsExportModalOpen(true);
-  };
-
   // Import products and packages from Excel / CSV
   const handleImportProducts = (importedProducts: Product[], mergeMode: 'MERGE' | 'ADD_NEW') => {
     const updatedProducts = [...productsRef.current];
+    const importLogs: StockLogItem[] = [];
+    const nowIso = new Date().toISOString();
 
     importedProducts.forEach((preparedProd) => {
+      const sanitizedPackages = preparedProd.packages.map((pkg) => ({
+        ...pkg,
+        barcode: (pkg.barcode || '').trim(),
+        quantity: Math.max(0, Number.isFinite(pkg.quantity) ? Math.floor(pkg.quantity) : 0),
+      }));
+      const cleanProd: Product = {
+        ...preparedProd,
+        packages: sanitizedPackages,
+        updatedAt: nowIso,
+      };
+
       if (mergeMode === 'MERGE') {
         const existingIdx = updatedProducts.findIndex(
-          (p) => p.name.trim().toLowerCase() === preparedProd.name.trim().toLowerCase()
+          (p) => p.name.trim().toLowerCase() === cleanProd.name.trim().toLowerCase()
         );
 
         if (existingIdx !== -1) {
           const existing = updatedProducts[existingIdx];
           const mergedPackages = [...existing.packages];
 
-          preparedProd.packages.forEach((newPkg) => {
-            const cleanNewBarcode = (newPkg.barcode || '').trim();
+          sanitizedPackages.forEach((newPkg) => {
+            const normNewBarcode = normalizeBarcode(newPkg.barcode);
             const existingPkgIdx = mergedPackages.findIndex((p) => {
-              const cleanExistingBarcode = (p.barcode || '').trim();
+              const normExistingBarcode = normalizeBarcode(p.barcode);
               const barcodeMatch =
-                cleanExistingBarcode !== '' &&
-                cleanNewBarcode !== '' &&
-                cleanExistingBarcode === cleanNewBarcode;
+                normExistingBarcode !== '' &&
+                normNewBarcode !== '' &&
+                normExistingBarcode === normNewBarcode;
               const nameMatch =
                 p.name.trim().toLowerCase() === newPkg.name.trim().toLowerCase();
               return barcodeMatch || nameMatch;
             });
 
             if (existingPkgIdx !== -1) {
-              mergedPackages[existingPkgIdx] = {
-                ...mergedPackages[existingPkgIdx],
-                quantity: newPkg.quantity,
-                barcode: cleanNewBarcode || mergedPackages[existingPkgIdx].barcode,
+              const oldPkg = mergedPackages[existingPkgIdx];
+              const oldQty = Math.max(0, oldPkg.quantity);
+              const newQty = newPkg.quantity;
+              const updatedPkg: PackageItem = {
+                ...oldPkg,
+                quantity: newQty,
+                barcode: newPkg.barcode || oldPkg.barcode,
               };
+              mergedPackages[existingPkgIdx] = updatedPkg;
+              const delta = newQty - oldQty;
+              if (delta !== 0) {
+                importLogs.push(
+                  createLogItem(
+                    existing,
+                    updatedPkg,
+                    'SET_ADJUST',
+                    delta,
+                    oldQty,
+                    newQty,
+                    `Excel İçe Aktarma (Güncelleme: ${oldQty} → ${newQty})`,
+                    'MANUAL'
+                  )
+                );
+              }
             } else {
-              mergedPackages.push({
+              const addedPkg: PackageItem = {
                 ...newPkg,
                 koliIndex: mergedPackages.length + 1,
                 koliId: `${existing.id}-koli-${mergedPackages.length + 1}-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
-              });
+              };
+              mergedPackages.push(addedPkg);
+              if (addedPkg.quantity > 0) {
+                importLogs.push(
+                  createLogItem(
+                    existing,
+                    addedPkg,
+                    'IN',
+                    addedPkg.quantity,
+                    0,
+                    addedPkg.quantity,
+                    'Excel İçe Aktarma (Yeni Koli)',
+                    'MANUAL'
+                  )
+                );
+              }
             }
           });
 
           updatedProducts[existingIdx] = {
             ...existing,
-            category: preparedProd.category || existing.category,
             packages: mergedPackages,
-            updatedAt: new Date().toISOString(),
+            updatedAt: nowIso,
           };
-        } else {
-          updatedProducts.unshift(preparedProd);
+          return;
         }
-      } else {
-        updatedProducts.unshift(preparedProd);
       }
+
+      updatedProducts.unshift(cleanProd);
+      cleanProd.packages.forEach((pkg) => {
+        if (pkg.quantity > 0) {
+          importLogs.push(
+            createLogItem(
+              cleanProd,
+              pkg,
+              'IN',
+              pkg.quantity,
+              0,
+              pkg.quantity,
+              'Excel İçe Aktarma (Yeni Ürün)',
+              'MANUAL'
+            )
+          );
+        }
+      });
     });
 
-    persistProducts(updatedProducts);
+    if (importLogs.length > 0) {
+      const nextLogs = [...importLogs.reverse(), ...logsRef.current].slice(0, 500);
+      persistProductsAndLogs(updatedProducts, nextLogs);
+    } else {
+      persistProducts(updatedProducts);
+    }
   };
 
-  // Calculate Warehouse Stats
-  const stats = useMemo(() => calculateWarehouseStats(products), [products]);
+  // Single-pass warehouse analytics cache (avoids recomputing calculateCompleteSet per view/card)
+  const productAnalytics = useMemo(() => {
+    const statusMap = new Map<
+      string,
+      {
+        setStatus: CompleteSetStatus;
+        totalPhysical: number;
+        isIncomplete: boolean;
+        isReady: boolean;
+      }
+    >();
+
+    let totalKoliTypes = 0;
+    let totalPhysicalKoliCount = 0;
+    let totalCompleteSets = 0;
+    let incompleteProductsCount = 0;
+
+    for (const prod of products) {
+      totalKoliTypes += prod.packages.length;
+      const setStatus = calculateCompleteSet(prod);
+      let totalPhysical = 0;
+      for (const pkg of prod.packages) {
+        totalPhysical += Number.isFinite(pkg.quantity) ? Math.max(0, pkg.quantity) : 0;
+      }
+      const isIncomplete =
+        setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
+      const isReady =
+        setStatus.completeSets > 0 && setStatus.missingPackagesToReachMax.length === 0;
+
+      totalPhysicalKoliCount += totalPhysical;
+      totalCompleteSets += setStatus.completeSets;
+      if (isIncomplete) {
+        incompleteProductsCount++;
+      }
+
+      statusMap.set(prod.id, { setStatus, totalPhysical, isIncomplete, isReady });
+    }
+
+    return {
+      statusMap,
+      stats: {
+        totalProducts: products.length,
+        totalKoliTypes,
+        totalPhysicalKoliCount,
+        totalCompleteSets,
+        incompleteProductsCount,
+      },
+    };
+  }, [products]);
+
+  const { statusMap: productStatusMap, stats } = productAnalytics;
   const sharedBarcodeMap = useMemo(() => buildSharedBarcodeMap(products), [products]);
 
-  // All unique categories for filter
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    storedCategories.forEach((c) => set.add(c.name));
-    products.forEach((p) => set.add(p.category));
-    return ['ALL', ...Array.from(set)];
-  }, [products, storedCategories]);
+  // Precomputed lowercase search index (rebuilt only when products change, not on every keystroke)
+  const searchIndexMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { metaLower: string; barcodeEntries: Array<{ koliId: string; bcLower: string }> }
+    >();
+
+    for (const prod of products) {
+      const metaParts = [
+        prod.name,
+        prod.sku || '',
+        prod.location || '',
+        ...prod.packages.map((pkg) => pkg.name),
+      ];
+      const barcodeEntries: Array<{ koliId: string; bcLower: string }> = [];
+      for (const pkg of prod.packages) {
+        const bcLower = (pkg.barcode || '').trim().toLowerCase();
+        if (bcLower !== '') {
+          barcodeEntries.push({ koliId: pkg.koliId, bcLower });
+        }
+      }
+      map.set(prod.id, {
+        metaLower: metaParts.join('\n').toLowerCase(),
+        barcodeEntries,
+      });
+    }
+
+    return map;
+  }, [products]);
 
   // Grouped incomplete products (with ALL boxes sorted by koliIndex)
   const incompleteProductGroups = useMemo(() => {
-    return products
-      .map((prod) => {
-        const setStatus = calculateCompleteSet(prod);
-        const missingMap = new Map(
-          setStatus.missingPackagesToReachMax.map((m) => [m.koliIndex, m])
-        );
-        // Strictly include ONLY products with at least one box in stock (> 0) AND unbalanced/missing boxes
-        // Excludes all-zero (0-0-0) products; includes e.g. 2-2-0, 1-0-0, 3-2, 3-6
-        const isIncomplete =
-          setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
-        if (!isIncomplete) return null;
+    const groups: Array<{
+      product: Product;
+      completeSets: number;
+      maxQty: number;
+      missingCountTotal: number;
+      packages: Array<{
+        pkg: PackageItem;
+        isMissing: boolean;
+        missingCount: number;
+        targetQty: number;
+      }>;
+    }> = [];
 
-        const sortedPackages = [...prod.packages]
-          .sort((a, b) => a.koliIndex - b.koliIndex)
-          .map((pkg) => {
-            const missingInfo = missingMap.get(pkg.koliIndex);
-            return {
-              pkg,
-              isMissing: Boolean(missingInfo),
-              missingCount: missingInfo?.missingCount ?? 0,
-              targetQty: missingInfo?.targetQty ?? setStatus.maxPackageQty,
-            };
-          });
+    for (const prod of products) {
+      const cached = productStatusMap.get(prod.id);
+      if (!cached || !cached.isIncomplete) continue;
+      const { setStatus } = cached;
+      const missingMap = new Map(
+        setStatus.missingPackagesToReachMax.map((m) => [m.koliIndex, m])
+      );
 
-        return {
-          product: prod,
-          completeSets: setStatus.completeSets,
-          maxQty: setStatus.maxPackageQty,
-          missingCountTotal: setStatus.missingPackagesToReachMax.length,
-          packages: sortedPackages,
-        };
-      })
-      .filter((group): group is NonNullable<typeof group> => group !== null);
-  }, [products]);
+      const sortedPackages = [...prod.packages]
+        .sort((a, b) => a.koliIndex - b.koliIndex)
+        .map((pkg) => {
+          const missingInfo = missingMap.get(pkg.koliIndex);
+          return {
+            pkg,
+            isMissing: Boolean(missingInfo),
+            missingCount: missingInfo?.missingCount ?? 0,
+            targetQty: missingInfo?.targetQty ?? setStatus.maxPackageQty,
+          };
+        });
+
+      groups.push({
+        product: prod,
+        completeSets: setStatus.completeSets,
+        maxQty: setStatus.maxPackageQty,
+        missingCountTotal: setStatus.missingPackagesToReachMax.length,
+        packages: sortedPackages,
+      });
+    }
+
+    return groups;
+  }, [products, productStatusMap]);
 
   // Total missing package line count across all incomplete products
   const totalMissingBoxEntries = useMemo(
@@ -965,94 +1340,110 @@ export default function App() {
 
   // Strictly balanced ready-to-ship products (completeSets > 0 && zero missing boxes)
   const readyProductGroups = useMemo(() => {
-    return products
-      .map((prod) => {
-        const setStatus = calculateCompleteSet(prod);
-        const isStrictlyReady =
-          setStatus.completeSets > 0 && setStatus.missingPackagesToReachMax.length === 0;
-        if (!isStrictlyReady) return null;
+    const groups: Array<{
+      product: Product;
+      completeSets: number;
+      totalPhysical: number;
+      packages: PackageItem[];
+    }> = [];
 
-        const sortedPackages = [...prod.packages].sort((a, b) => a.koliIndex - b.koliIndex);
-        const totalPhysical = sortedPackages.reduce((sum, p) => sum + p.quantity, 0);
+    for (const prod of products) {
+      const cached = productStatusMap.get(prod.id);
+      if (!cached || !cached.isReady) continue;
 
-        return {
-          product: prod,
-          completeSets: setStatus.completeSets,
-          totalPhysical,
-          packages: sortedPackages,
-        };
-      })
-      .filter((group): group is NonNullable<typeof group> => group !== null);
-  }, [products]);
+      const sortedPackages = [...prod.packages].sort((a, b) => a.koliIndex - b.koliIndex);
+      groups.push({
+        product: prod,
+        completeSets: cached.setStatus.completeSets,
+        totalPhysical: cached.totalPhysical,
+        packages: sortedPackages,
+      });
+    }
+
+    return groups;
+  }, [products, productStatusMap]);
 
   const liveSelectedProduct = useMemo(() => {
     if (!selectedProduct) return null;
     return products.find((p) => p.id === selectedProduct.id) || selectedProduct;
   }, [products, selectedProduct]);
 
+  const liveSelectedPackage = useMemo(() => {
+    if (!selectedPackage) return null;
+    if (!liveSelectedProduct) return selectedPackage;
+    return (
+      liveSelectedProduct.packages.find((pkg) => pkg.koliId === selectedPackage.koliId) ||
+      selectedPackage
+    );
+  }, [liveSelectedProduct, selectedPackage]);
+
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const normalizedSearch = searchTerm.trim().toLowerCase();
+  const deferredNormalizedSearch = deferredSearchTerm.trim().toLowerCase();
   const hasActiveSearch = normalizedSearch.length > 0;
 
-  // Filtered Products + exact barcode-matched box IDs per product
+  // Filtered Products + exact barcode-matched box IDs per product (uses precomputed index & status map)
   const searchResults = useMemo(() => {
-    if (!hasActiveSearch) return [];
+    if (!deferredNormalizedSearch) return [];
 
-    return products
-      .map((prod) => {
-        const matchesMeta =
-          prod.name.toLowerCase().includes(normalizedSearch) ||
-          (prod.sku || '').toLowerCase().includes(normalizedSearch) ||
-          prod.category.toLowerCase().includes(normalizedSearch) ||
-          (prod.location || '').toLowerCase().includes(normalizedSearch) ||
-          prod.packages.some((pkg) => pkg.name.toLowerCase().includes(normalizedSearch));
+    const results: Array<{
+      product: Product;
+      matchedKoliIds?: string[];
+      setStatus: CompleteSetStatus;
+      totalPhysical: number;
+    }> = [];
 
-        const matchedBarcodePkgs = prod.packages.filter((pkg) => {
-          const bc = (pkg.barcode || '').trim().toLowerCase();
-          return bc !== '' && bc.includes(normalizedSearch);
-        });
+    for (const prod of products) {
+      const cached = productStatusMap.get(prod.id);
+      if (!cached) continue;
+      const { setStatus, totalPhysical, isIncomplete, isReady } = cached;
 
-        const exactBarcodePkgs = prod.packages.filter((pkg) => {
-          const bc = (pkg.barcode || '').trim().toLowerCase();
-          return bc !== '' && bc === normalizedSearch;
-        });
+      const matchesStatus =
+        stockStatusFilter === 'ALL' ||
+        (stockStatusFilter === 'READY' && isReady) ||
+        (stockStatusFilter === 'INCOMPLETE' && isIncomplete);
+      if (!matchesStatus) continue;
 
-        const matchesSearch = matchesMeta || matchedBarcodePkgs.length > 0;
-        if (!matchesSearch) return null;
+      const indexed = searchIndexMap.get(prod.id);
+      if (!indexed) continue;
 
-        // category match
-        const matchesCategory = categoryFilter === 'ALL' || prod.category === categoryFilter;
-        if (!matchesCategory) return null;
+      const matchesMeta = indexed.metaLower.includes(deferredNormalizedSearch);
+      const matchedKoli: string[] = [];
+      const exactKoli: string[] = [];
 
-        // stock status match (uses unified missing-box rule)
-        const setStatus = calculateCompleteSet(prod);
-        const isIncomplete =
-          setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
-
-        const matchesStatus =
-          stockStatusFilter === 'ALL' ||
-          (stockStatusFilter === 'READY' &&
-            setStatus.completeSets > 0 &&
-            setStatus.missingPackagesToReachMax.length === 0) ||
-          (stockStatusFilter === 'INCOMPLETE' && isIncomplete);
-
-        if (!matchesStatus) return null;
-
-        // When searching by a specific box barcode, isolate only matching box(es)
-        let matchedKoliIds: string[] | undefined;
-        if (exactBarcodePkgs.length > 0) {
-          matchedKoliIds = exactBarcodePkgs.map((p) => p.koliId);
-        } else if (matchedBarcodePkgs.length > 0 && !matchesMeta) {
-          matchedKoliIds = matchedBarcodePkgs.map((p) => p.koliId);
+      for (const entry of indexed.barcodeEntries) {
+        if (entry.bcLower === deferredNormalizedSearch) {
+          exactKoli.push(entry.koliId);
+          matchedKoli.push(entry.koliId);
+        } else if (entry.bcLower.includes(deferredNormalizedSearch)) {
+          matchedKoli.push(entry.koliId);
         }
+      }
 
-        return { product: prod, matchedKoliIds, setStatus };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  }, [products, normalizedSearch, hasActiveSearch, categoryFilter, stockStatusFilter]);
+      if (!matchesMeta && matchedKoli.length === 0) continue;
+
+      let matchedKoliIds: string[] | undefined;
+      if (exactKoli.length > 0) {
+        matchedKoliIds = exactKoli;
+      } else if (matchedKoli.length > 0 && !matchesMeta) {
+        matchedKoliIds = matchedKoli;
+      }
+
+      results.push({ product: prod, matchedKoliIds, setStatus, totalPhysical });
+    }
+
+    return results;
+  }, [
+    products,
+    productStatusMap,
+    searchIndexMap,
+    deferredNormalizedSearch,
+    stockStatusFilter,
+  ]);
 
   const filteredProducts = useMemo(() => searchResults.map((r) => r.product), [searchResults]);
 
-  const toggleShowAllPackages = (productId: string) => {
+  const toggleShowAllPackages = useCallback((productId: string) => {
     setExpandedProductIds((prev) => {
       const next = new Set(prev);
       if (next.has(productId)) {
@@ -1062,13 +1453,40 @@ export default function App() {
       }
       return next;
     });
-  };
+  }, []);
+
+  // Stable refs/callbacks so memoized ProductCards skip unnecessary re-renders
+  const handleDeleteProductRef = useRef(handleDeleteProduct);
+  handleDeleteProductRef.current = handleDeleteProduct;
+  const handleQuickCardAdjustRef = useRef(handleQuickCardAdjust);
+  handleQuickCardAdjustRef.current = handleQuickCardAdjust;
+
+  const handleEditProductStable = useCallback((p: Product) => {
+    setEditingProduct(p);
+    setIsAddModalOpen(true);
+  }, []);
+
+  const handleOpenAdjustStable = useCallback((p: Product, pkg?: PackageItem) => {
+    setSelectedProduct(p);
+    setSelectedPackage(pkg || null);
+    setIsAdjustModalOpen(true);
+  }, []);
+
+  const handleDeleteProductStable = useCallback((p: Product) => {
+    handleDeleteProductRef.current(p);
+  }, []);
+
+  const handleQuickCardAdjustStable = useCallback(
+    (p: Product, pkg: PackageItem, change: number) => {
+      handleQuickCardAdjustRef.current(p, pkg, change);
+    },
+    []
+  );
 
   return (
     <div className="min-h-screen bg-gray-100/80 text-gray-900 flex flex-col w-full max-w-full overflow-x-hidden">
       {/* Primary Navbar */}
       <Navbar
-        onOpenCategoryManager={() => setIsCategoryModalOpen(true)}
         onOpenAddProduct={() => {
           setEditingProduct(null);
           setIsAddModalOpen(true);
@@ -1082,22 +1500,42 @@ export default function App() {
         hasOutboundDraft={hasOutboundDraft}
         hasCountDraft={hasCountDraft}
         onOpenHistory={() => setIsHistoryOpen(true)}
-        onExportCSV={handleExportCSV}
-        onOpenPrintLabels={() => {
-          setSelectedProduct(products[0] || null);
-          setSelectedPackage(null);
-          setIsPrintModalOpen(true);
-        }}
         onOpenExcelImport={() => setIsExcelImportOpen(true)}
       />
 
       {/* Main Single-View Content Dashboard */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-6 overflow-x-hidden min-w-0">
+        {cloudSyncError && (
+          <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="font-medium">{cloudSyncError}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void executeCloudSync()}
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
+              >
+                Tekrar Dene
+              </button>
+              <button
+                type="button"
+                onClick={() => setCloudSyncError(null)}
+                aria-label="Uyarıyı kapat"
+                className="p-1 text-amber-700 hover:text-amber-950 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Minimal Single-Line Warehouse Summary Strip */}
         <section aria-label="Depo Özeti ve İstatistikler">
-          <div className="bg-white border border-gray-200 rounded-xl shadow-xs overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-gray-200">
+          <div className="bg-white border border-gray-200 rounded-xl shadow-xs overflow-hidden grid grid-cols-2 lg:grid-cols-4">
             {/* Item 1: Kayıtlı Ürün & Koli */}
-            <div className="px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0">
+            <div className="px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0 border-r border-b lg:border-b-0 border-gray-200">
               <div className="flex items-center gap-1.5 min-w-0 text-gray-600">
                 <Boxes className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                 <span className="text-xs font-medium truncate">Ürün / Koli</span>
@@ -1114,7 +1552,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveSection('READY')}
-              className={`px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0 text-left transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 ${
+              title={`${stats.totalCompleteSets} tam takım · ${readyProductGroups.length} kolileri tam ürün`}
+              className={`px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0 text-left transition cursor-pointer border-b lg:border-b-0 lg:border-r border-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 ${
                 activeSection === 'READY'
                   ? 'bg-emerald-50 text-emerald-950'
                   : 'hover:bg-emerald-50/60 text-gray-600'
@@ -1133,7 +1572,7 @@ export default function App() {
             </button>
 
             {/* Item 3: Toplam Fiziki Koli */}
-            <div className="px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0">
+            <div className="px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 min-w-0 border-r border-gray-200">
               <div className="flex items-center gap-1.5 min-w-0 text-gray-600">
                 <Layers className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                 <span className="text-xs font-medium truncate">Fiziki Koli</span>
@@ -1281,20 +1720,6 @@ export default function App() {
                     <Filter className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Filtre:</span>
                   </div>
-                  <select
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                    className="min-h-[38px] rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-semibold focus:border-amber-500 focus:outline-none"
-                  >
-                    <option value="ALL">Tüm Kategoriler</option>
-                    {categories
-                      .filter((c) => c !== 'ALL')
-                      .map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                  </select>
 
                   <select
                     value={stockStatusFilter}
@@ -1308,11 +1733,10 @@ export default function App() {
                     <option value="INCOMPLETE">Eksik Kolili</option>
                   </select>
 
-                  {(categoryFilter !== 'ALL' || stockStatusFilter !== 'ALL') && (
+                  {stockStatusFilter !== 'ALL' && (
                     <button
                       type="button"
                       onClick={() => {
-                        setCategoryFilter('ALL');
                         setStockStatusFilter('ALL');
                       }}
                       className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:text-amber-900 bg-amber-50 rounded-lg border border-amber-200 transition"
@@ -1422,7 +1846,6 @@ export default function App() {
               <button
                 onClick={() => {
                   setSearchTerm('');
-                  setCategoryFilter('ALL');
                   setStockStatusFilter('ALL');
                 }}
                 className="min-h-[40px] mt-4 px-4 py-2 bg-gray-900 hover:bg-gray-800 text-white text-xs font-semibold rounded-xl transition"
@@ -1470,7 +1893,7 @@ export default function App() {
                   <table className="w-full min-w-[620px] text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-gray-50 border-b border-gray-200 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
-                        <th className="p-4">Kategori / Ürün Adı</th>
+                        <th className="p-4">Ürün Adı</th>
                         <th className="p-4">Koli İndeksi</th>
                         <th className="p-4">Koli Tanımı</th>
                         <th className="p-4">Barkod No</th>
@@ -1499,7 +1922,6 @@ export default function App() {
                       <tr key={pkg.koliId} className={`hover:bg-gray-50/50 transition-colors ${isMissing ? 'bg-rose-50/20' : ''}`}>
                         <td className="p-4">
                           <div className="font-semibold text-gray-900">{prod.name}</div>
-                          <div className="text-[10px] text-gray-500 font-medium uppercase tracking-wider mt-0.5">{prod.category}</div>
                         </td>
                         <td className="p-4 font-mono font-bold text-gray-700">
                           <span className={`px-2 py-0.5 rounded text-[10px] ${isMissing ? 'bg-rose-100 text-rose-800' : 'bg-gray-100 text-gray-800'}`}>
@@ -1577,7 +1999,7 @@ export default function App() {
                 <table className="w-full min-w-[620px] text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-gray-50 border-b border-gray-200 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
-                      <th className="p-4">Kategori / Ürün Adı</th>
+                      <th className="p-4">Ürün Adı</th>
                       <th className="p-4">SKU / Kod</th>
                       <th className="p-4 text-center">Koli Yapısı</th>
                       <th className="p-4 text-center">Hazır Tam Takım</th>
@@ -1587,8 +2009,7 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-150">
-                    {searchResults.map(({ product: prod, setStatus }) => {
-                      const totalPhysical = prod.packages.reduce((sum, p) => sum + p.quantity, 0);
+                    {searchResults.map(({ product: prod, setStatus, totalPhysical }) => {
                       const hasMissing =
                         setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
 
@@ -1596,9 +2017,6 @@ export default function App() {
                         <tr key={prod.id} className="hover:bg-gray-50/60 transition-colors">
                           <td className="p-4">
                             <div className="font-bold text-gray-900 text-sm">{prod.name}</div>
-                            <div className="text-[10px] text-gray-500 font-bold uppercase tracking-wider mt-0.5">
-                              {prod.category}
-                            </div>
                           </td>
                           <td className="p-4 font-mono font-medium text-gray-600">
                             {prod.sku || '-'}
@@ -1667,7 +2085,7 @@ export default function App() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
-              {searchResults.map(({ product: prod, matchedKoliIds }) => (
+              {searchResults.map(({ product: prod, matchedKoliIds, setStatus, totalPhysical }) => (
                 <ProductCard
                   key={prod.id}
                   product={prod}
@@ -1675,18 +2093,13 @@ export default function App() {
                   sharedBarcodeMap={sharedBarcodeMap}
                   matchedKoliIds={matchedKoliIds}
                   isShowingAllPackages={expandedProductIds.has(prod.id)}
-                  onToggleShowAllPackages={() => toggleShowAllPackages(prod.id)}
-                  onEdit={(p) => {
-                    setEditingProduct(p);
-                    setIsAddModalOpen(true);
-                  }}
-                  onDelete={handleDeleteProduct}
-                  onOpenAdjust={(p, pkg) => {
-                    setSelectedProduct(p);
-                    setSelectedPackage(pkg || null);
-                    setIsAdjustModalOpen(true);
-                  }}
-                  onQuickAdjust={handleQuickCardAdjust}
+                  precomputedStatus={setStatus}
+                  precomputedTotalBoxes={totalPhysical}
+                  onToggleShowAllPackages={toggleShowAllPackages}
+                  onEdit={handleEditProductStable}
+                  onDelete={handleDeleteProductStable}
+                  onOpenAdjust={handleOpenAdjustStable}
+                  onQuickAdjust={handleQuickCardAdjustStable}
                 />
               ))}
             </div>
@@ -1737,16 +2150,13 @@ export default function App() {
                   {readyProductGroups.map((group) => (
                     <div
                       key={group.product.id}
-                      className="rounded-2xl border border-emerald-200 bg-emerald-50/25 overflow-hidden flex flex-col"
+                      className="[content-visibility:auto] [contain-intrinsic-size:auto_260px] rounded-2xl border border-emerald-200 bg-emerald-50/25 overflow-hidden flex flex-col"
                     >
                       {/* Product Group Header */}
                       <div className="p-4 bg-white border-b border-emerald-100 flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
-                          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 truncate">
-                            {group.product.category}
-                          </div>
                           <h3
-                            className="text-sm sm:text-base font-extrabold text-gray-900 mt-0.5 truncate"
+                            className="text-sm sm:text-base font-extrabold text-gray-900 truncate"
                             title={group.product.name}
                           >
                             {group.product.name}
@@ -1877,16 +2287,13 @@ export default function App() {
                     {incompleteProductGroups.map((group) => (
                       <div
                         key={group.product.id}
-                        className="rounded-2xl border border-rose-200 bg-rose-50/20 overflow-hidden flex flex-col"
+                        className="[content-visibility:auto] [contain-intrinsic-size:auto_280px] rounded-2xl border border-rose-200 bg-rose-50/20 overflow-hidden flex flex-col"
                       >
                         {/* Product Heading */}
                         <div className="p-4 bg-white border-b border-rose-100 flex items-start justify-between gap-3">
                           <div className="min-w-0 flex-1">
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-rose-700 truncate">
-                              {group.product.category}
-                            </div>
                             <h3
-                              className="text-sm sm:text-base font-extrabold text-gray-900 mt-0.5 truncate"
+                              className="text-sm sm:text-base font-extrabold text-gray-900 truncate"
                               title={group.product.name}
                             >
                               {group.product.name}
@@ -2008,38 +2415,8 @@ export default function App() {
         )}
       </main>
 
-      {/* Footer */}
-      <footer className="bg-white border-t border-gray-200 py-6 mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-500">
-          <div>
-            <strong>Mobilya Depo & Koli Stok Takip Sistemi</strong> • Çoklu koli mimarisiyle tam takım hesabı
-            (Örn: 3 koli = 1 takım)
-          </div>
-          <div className="flex items-center space-x-4">
-            <button
-              onClick={() => setIsHistoryOpen(true)}
-              className="hover:text-gray-800 transition flex items-center space-x-1"
-            >
-              <History className="w-3.5 h-3.5" />
-              <span>İşlem Tarihçesi</span>
-            </button>
-            <span>•</span>
-            <button
-              onClick={() => {
-                setSelectedProduct(products[0] || null);
-                setSelectedPackage(null);
-                setIsPrintModalOpen(true);
-              }}
-              className="hover:text-gray-800 transition flex items-center space-x-1"
-            >
-              <Tag className="w-3.5 h-3.5" />
-              <span>Koli Etiketleri Yazdır</span>
-            </button>
-          </div>
-        </div>
-      </footer>
-
-      {/* MODALS (conditionally mounted for fast startup and low idle memory) */}
+      {/* MODALS (lazy-loaded & conditionally mounted for fast startup and low idle memory) */}
+      <Suspense fallback={null}>
       {/* 1. Quick Barcode Scanner Modal (iOS Camera & USB/Laser) */}
       {isQuickScanOpen && (
         <QuickScanModal
@@ -2067,18 +2444,7 @@ export default function App() {
         />
       )}
 
-      {/* 2. Barcode & Label Print Modal */}
-      {isPrintModalOpen && (
-        <BarcodePrintModal
-          isOpen={true}
-          onClose={() => setIsPrintModalOpen(false)}
-          products={products}
-          selectedProduct={liveSelectedProduct}
-          selectedPackage={selectedPackage}
-        />
-      )}
-
-      {/* 3. Add / Edit Furniture Product Modal */}
+      {/* 2. Add / Edit Furniture Product Modal */}
       {isAddModalOpen && (
         <AddProductModal
           isOpen={true}
@@ -2095,7 +2461,7 @@ export default function App() {
         />
       )}
 
-      {/* 4. Manual Stock Adjust Modal */}
+      {/* 3. Manual Stock Adjust Modal */}
       {isAdjustModalOpen && (
         <StockAdjustModal
           isOpen={true}
@@ -2105,12 +2471,12 @@ export default function App() {
             setSelectedPackage(null);
           }}
           product={liveSelectedProduct}
-          selectedPackage={selectedPackage}
+          selectedPackage={liveSelectedPackage}
           onConfirmAdjustment={handleConfirmAdjustment}
         />
       )}
 
-      {/* 5. Scan & Stock Activity History Modal */}
+      {/* 4. Scan & Stock Activity History Modal */}
       {isHistoryOpen && (
         <StockHistoryModal
           isOpen={true}
@@ -2119,26 +2485,6 @@ export default function App() {
           onClearHistory={() => {
             persistLogs([]);
           }}
-        />
-      )}
-
-      {/* 6. Category Manager Modal */}
-      {isCategoryModalOpen && (
-        <CategoryManagerModal
-          isOpen={true}
-          onClose={() => setIsCategoryModalOpen(false)}
-          onCategoriesUpdated={(updatedCats) => {
-            setStoredCategories(updatedCats);
-          }}
-        />
-      )}
-
-      {/* 7. Export CSV Modal */}
-      {isExportModalOpen && (
-        <ExportModal
-          isOpen={true}
-          onClose={() => setIsExportModalOpen(false)}
-          products={products}
         />
       )}
 
@@ -2186,6 +2532,7 @@ export default function App() {
           products={products}
         />
       )}
+      </Suspense>
     </div>
   );
 }

@@ -1,16 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Boxes,
-  FolderOpen,
   PlusCircle,
   History,
-  Download,
   FileSpreadsheet,
   Smartphone,
   X,
   Share,
   Menu,
-  Tag,
   Trash2,
   Truck,
   PackageMinus,
@@ -20,7 +17,6 @@ import {
 import { usePWAInstall } from '../lib/usePWAInstall';
 
 interface NavbarProps {
-  onOpenCategoryManager: () => void;
   onOpenAddProduct: () => void;
   onOpenDeleteManager?: () => void;
   onOpenShipment?: () => void;
@@ -31,13 +27,10 @@ interface NavbarProps {
   hasOutboundDraft?: boolean;
   hasCountDraft?: boolean;
   onOpenHistory: () => void;
-  onExportCSV: () => void;
-  onOpenPrintLabels: () => void;
   onOpenExcelImport?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
-  onOpenCategoryManager,
   onOpenAddProduct,
   onOpenDeleteManager,
   onOpenShipment,
@@ -48,8 +41,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   hasOutboundDraft = false,
   hasCountDraft = false,
   onOpenHistory,
-  onExportCSV,
-  onOpenPrintLabels,
   onOpenExcelImport,
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -226,59 +217,29 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </div>
                     )}
 
-                    {onOpenExcelImport && (
+                    <div className="border-t border-gray-100 p-1.5 space-y-0.5">
+                      {onOpenExcelImport && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => runAndClose(onOpenExcelImport)}
+                          className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-medium text-gray-800 hover:bg-gray-100 flex items-center gap-3 transition"
+                        >
+                          <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>Excel ile Yükle</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         role="menuitem"
-                        onClick={() => runAndClose(onOpenExcelImport)}
+                        onClick={() => runAndClose(onOpenHistory)}
                         className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-medium text-gray-800 hover:bg-gray-100 flex items-center gap-3 transition"
                       >
-                        <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
-                        <span>Excel ile Yükle</span>
+                        <History className="w-4 h-4 text-gray-600 shrink-0" />
+                        <span>İşlem Geçmişi</span>
                       </button>
-                    )}
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => runAndClose(onOpenPrintLabels)}
-                      className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-medium text-gray-800 hover:bg-gray-100 flex items-center gap-3 transition"
-                    >
-                      <Tag className="w-4 h-4 text-gray-600 shrink-0" />
-                      <span>Etiket Yazdır</span>
-                    </button>
-                  </div>
-
-                  <div className="border-t border-gray-100 p-1.5 space-y-0.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => runAndClose(onOpenCategoryManager)}
-                      className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-medium text-gray-800 hover:bg-gray-100 flex items-center gap-3 transition"
-                    >
-                      <FolderOpen className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span>Kategoriler</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => runAndClose(onOpenHistory)}
-                      className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-medium text-gray-800 hover:bg-gray-100 flex items-center gap-3 transition"
-                    >
-                      <History className="w-4 h-4 text-gray-600 shrink-0" />
-                      <span>İşlem Geçmişi</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => runAndClose(onExportCSV)}
-                      className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-left text-sm font-medium text-gray-800 hover:bg-gray-100 flex items-center gap-3 transition"
-                    >
-                      <Download className="w-4 h-4 text-gray-600 shrink-0" />
-                      <span>Excel / Rapor İndir</span>
-                    </button>
+                    </div>
                   </div>
 
                   {!isInstalled && (isInstallable || isIOS) && (

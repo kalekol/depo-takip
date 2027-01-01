@@ -1,6 +1,6 @@
 {
-  "summary":  "Sevkiyat Al, Sevkiyat Çıkar ve Depo Sayım ekranlarında ortak barkod okutulduğunda \"Bu hangi ürünün?\" seçiminin ortada açılan kaydırılabilir bir pencereye taşınması planı.",
-  "updatedAt":  "2027-01-01T18:31:23.094497455Z",
+  "summary":  "Barkod bekleme süresini 1.1 saniyeye geri çekerken mevcut görünümü koruyarak uygulama genelinde yeniden çizim, hesaplama, arama, yerel depolama, bulut eşitleme ve büyük liste akıcılığını hızlandırma planı.",
+  "updatedAt":  "2027-01-01T18:56:46.814244004Z",
   "requestFeedback":  true,
   "userFacing":  true
 }

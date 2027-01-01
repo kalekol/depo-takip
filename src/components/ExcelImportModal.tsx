@@ -34,7 +34,6 @@ interface ParsedRow {
 
 interface GroupedProduct {
   productName: string;
-  category: string;
   sku?: string;
   packages: {
     name: string;
@@ -58,7 +57,6 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const [colProdName, setColProdName] = useState<string>('');
   const [colBarcode, setColBarcode] = useState<string>('');
   const [colKoliName, setColKoliName] = useState<string>('');
-  const [colCategory, setColCategory] = useState<string>('');
   const [colQuantity, setColQuantity] = useState<string>('');
 
   const [mergeMode, setMergeMode] = useState<'MERGE' | 'ADD_NEW'>('MERGE');
@@ -75,35 +73,30 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         'Ürün Adı': 'Alesta 3 Kapaklı Gardırop',
         'Koli Barkodu': '869000000101',
         'Koli Adı': '1/3 Koli (Gövde)',
-        'Kategori': 'Gardırop & Dolap',
         'Stok Miktarı': 10,
       },
       {
         'Ürün Adı': 'Alesta 3 Kapaklı Gardırop',
         'Koli Barkodu': '869000000102',
         'Koli Adı': '2/3 Koli (Kapaklar)',
-        'Kategori': 'Gardırop & Dolap',
         'Stok Miktarı': 10,
       },
       {
         'Ürün Adı': 'Alesta 3 Kapaklı Gardırop',
         'Koli Barkodu': '869000000103',
         'Koli Adı': '3/3 Koli (Aynalar & Aksesuar)',
-        'Kategori': 'Gardırop & Dolap',
         'Stok Miktarı': 10,
       },
       {
         'Ürün Adı': 'Milano Açılır Yemek Masası',
         'Koli Barkodu': '869000000201',
         'Koli Adı': '1/2 Koli (Masa Üst Tabla)',
-        'Kategori': 'Yemek Odası',
         'Stok Miktarı': 5,
       },
       {
         'Ürün Adı': 'Milano Açılır Yemek Masası',
         'Koli Barkodu': '869000000202',
         'Koli Adı': '2/2 Koli (Masa Ayakları)',
-        'Kategori': 'Yemek Odası',
         'Stok Miktarı': 5,
       },
     ];
@@ -114,7 +107,6 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       { wch: 30 }, // Ürün Adı
       { wch: 18 }, // Koli Barkodu
       { wch: 30 }, // Koli Adı
-      { wch: 20 }, // Kategori
       { wch: 12 }, // Stok Miktarı
     ];
 
@@ -142,7 +134,6 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     setColKoliName(
       findMatchingCol(['koli adı', 'koli adi', 'koli tanımı', 'koli', 'box', 'açıklama', 'aciklama'])
     );
-    setColCategory(findMatchingCol(['kategori', 'category', 'grup', 'tür']));
     setColQuantity(findMatchingCol(['miktar', 'stok', 'adet', 'quantity', 'qty', 'stok adedi']));
   };
 
@@ -208,15 +199,26 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
       const rawBarcode = colBarcode ? String(row[colBarcode] || '').trim() : '';
       const rawKoliName = colKoliName ? String(row[colKoliName] || '').trim() : '';
-      const rawCategory = colCategory ? String(row[colCategory] || '').trim() : 'Genel Mobilya';
-      const rawQtyStr = colQuantity ? String(row[colQuantity] || '0').trim() : '0';
-      const parsedQty = parseInt(rawQtyStr, 10);
-      const qty = isNaN(parsedQty) || parsedQty < 0 ? 0 : parsedQty;
+      const parseImportQuantity = (val: unknown): number => {
+        if (typeof val === 'number') {
+          return Number.isFinite(val) && val > 0 ? Math.floor(val) : 0;
+        }
+        const raw = String(val ?? '').trim().replace(/\s+/g, '');
+        if (!raw) return 0;
+        let normalized = raw;
+        if (/^\d{1,3}([.,]\d{3})+$/.test(raw)) {
+          normalized = raw.replace(/[.,]/g, '');
+        } else if (raw.includes(',') && !raw.includes('.')) {
+          normalized = raw.replace(',', '.');
+        }
+        const num = Number(normalized);
+        return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+      };
+      const qty = colQuantity ? parseImportQuantity(row[colQuantity]) : 0;
 
       if (!groupedMap.has(pName)) {
         groupedMap.set(pName, {
           productName: pName,
-          category: rawCategory || 'Genel Mobilya',
           packages: [],
         });
       }
@@ -249,7 +251,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     });
 
     return Array.from(groupedMap.values());
-  }, [colProdName, colBarcode, colKoliName, colCategory, colQuantity, rawData, importBatchSeed]);
+  }, [colProdName, colBarcode, colKoliName, colQuantity, rawData, importBatchSeed]);
 
   // Confirm Import Handler
   const handleConfirmImport = () => {
@@ -271,7 +273,6 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       return {
         id: prodId,
         name: gp.productName,
-        category: gp.category || 'Genel Mobilya',
         packages,
         updatedAt: new Date().toISOString(),
       };
@@ -434,23 +435,6 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   </select>
                 </div>
 
-                {/* Kategori */}
-                <div className="p-2.5 bg-gray-50 border border-gray-200 rounded-xl space-y-1">
-                  <label className="block font-black text-gray-800">Kategori Sütunu</label>
-                  <select
-                    value={colCategory}
-                    onChange={(e) => setColCategory(e.target.value)}
-                    className="w-full p-2 bg-white border border-gray-300 rounded-lg font-semibold text-gray-900 focus:outline-none"
-                  >
-                    <option value="">-- Varsayılan (Genel Mobilya) --</option>
-                    {headers.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
                 {/* Miktar */}
                 <div className="p-2.5 bg-gray-50 border border-gray-200 rounded-xl space-y-1">
                   <label className="block font-black text-gray-800">Stok Miktarı Sütunu</label>
@@ -501,7 +485,6 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   <thead>
                     <tr className="bg-gray-100 border-b border-gray-200 font-black text-gray-700 sticky top-0">
                       <th className="p-3">Ürün Adı</th>
-                      <th className="p-3">Kategori</th>
                       <th className="p-3">Koli Sayısı</th>
                       <th className="p-3">Açıklama / Koliler</th>
                     </tr>
@@ -510,11 +493,6 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                     {groupedProducts.map((p, idx) => (
                       <tr key={idx} className="hover:bg-gray-50 transition">
                         <td className="p-3 font-bold text-gray-900">{p.productName}</td>
-                        <td className="p-3">
-                          <span className="px-2 py-0.5 bg-amber-50 text-amber-900 rounded font-semibold border border-amber-200">
-                            {p.category}
-                          </span>
-                        </td>
                         <td className="p-3 font-bold text-gray-700">{p.packages.length} Koli</td>
                         <td className="p-3">
                           <div className="flex flex-wrap gap-1 max-w-md">

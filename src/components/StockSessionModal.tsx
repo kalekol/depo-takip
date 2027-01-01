@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { Product, PackageItem } from '../types';
 import { buildSharedBarcodeMap, normalizeBarcode } from '../lib/setCalculator';
 import {
@@ -102,7 +102,6 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
   const [searchLimit, setSearchLimit] = useState(SEARCH_RESULT_STEP);
 
   // Review filters
-  const [reviewCategory, setReviewCategory] = useState('ALL');
   const [reviewFilter, setReviewFilter] = useState<SessionCountFilter>('COUNTED_ONLY');
 
   // Compact mobile camera (callback decoupled from lifecycle so stream never restarts)
@@ -210,7 +209,6 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     setStep('ENTRY');
     setSearchTerm('');
     setSearchLimit(SEARCH_RESULT_STEP);
-    setReviewCategory('ALL');
     setReviewFilter('COUNTED_ONLY');
     setConfirmClearDraft(false);
     setConfirmChecked(false);
@@ -273,15 +271,6 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
 
     return { barcodeIndex: bIndex, packageLookup: pLookup, packageQtyLookup: qLookup };
   }, [products]);
-
-  const categories = useMemo(() => {
-    if (step !== 'REVIEW') return [];
-    const set = new Set<string>();
-    products.forEach((p) => {
-      if (p.category) set.add(p.category);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'tr'));
-  }, [products, step]);
 
   const updateDraftEntry = useCallback(
     (product: Product, pkg: PackageItem, nextQty: number | null) => {
@@ -538,16 +527,16 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     }));
   }, [isOutbound, enteredItems, outboundIntegrityMap]);
 
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const trimmedSearch = searchTerm.trim();
+  const deferredTrimmedSearch = deferredSearchTerm.trim();
   const searchMatches = useMemo<{ items: PackageRef[]; total: number }>(() => {
-    if (!trimmedSearch) return { items: [], total: 0 };
-    const q = trimmedSearch.toLowerCase();
+    if (!deferredTrimmedSearch) return { items: [], total: 0 };
+    const q = deferredTrimmedSearch.toLowerCase();
     const matched: PackageRef[] = [];
 
     for (const product of products) {
-      const prodHit =
-        product.name.toLowerCase().includes(q) ||
-        (product.category || '').toLowerCase().includes(q);
+      const prodHit = product.name.toLowerCase().includes(q);
       const sortedPkgs = [...product.packages].sort((a, b) => a.koliIndex - b.koliIndex);
       for (const pkg of sortedPkgs) {
         if (
@@ -561,21 +550,21 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     }
 
     return { items: matched.slice(0, searchLimit), total: matched.length };
-  }, [products, trimmedSearch, searchLimit]);
+  }, [products, deferredTrimmedSearch, searchLimit]);
 
   const reviewReportData = useMemo<SessionReportData | null>(() => {
     if (step !== 'REVIEW') return null;
-    return buildSessionReportData(products, draft, reviewFilter, reviewCategory);
-  }, [products, draft, reviewFilter, reviewCategory, step]);
+    return buildSessionReportData(products, draft, reviewFilter);
+  }, [products, draft, reviewFilter, step]);
 
   const activeReportForExport =
     step === 'DONE' && committedReport ? committedReport : reviewReportData;
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!activeReportForExport) return;
     try {
       setActionError(null);
-      exportSessionToXLSX(activeReportForExport);
+      await exportSessionToXLSX(activeReportForExport);
     } catch (e) {
       setActionError(
         e instanceof Error ? `Excel oluşturulamadı: ${e.message}` : 'Excel dosyası indirilemedi.'
@@ -583,11 +572,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     }
   };
 
-  const handleExportPdf = () => {
+  const handleExportPdf = async () => {
     if (!activeReportForExport) return;
     try {
       setActionError(null);
-      exportSessionToPDF(activeReportForExport);
+      await exportSessionToPDF(activeReportForExport);
     } catch (e) {
       setActionError(
         e instanceof Error ? `PDF oluşturulamadı: ${e.message}` : 'PDF dosyası indirilemedi.'
@@ -599,7 +588,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     if (!confirmChecked || entrySummary.affectedPackageCount === 0) return;
     try {
       setActionError(null);
-      const snapshot = buildSessionReportData(products, draft, reviewFilter, reviewCategory);
+      const snapshot = buildSessionReportData(products, draft, reviewFilter);
       onCommitSession(mode, draft, snapshot);
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
@@ -1648,22 +1637,6 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                       Ürün Bazlı
                     </button>
                   </div>
-
-                  {categories.length > 0 && (
-                    <select
-                      value={reviewCategory}
-                      onChange={(e) => setReviewCategory(e.target.value)}
-                      aria-label="Kategori filtresi"
-                      className="min-h-[42px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-slate-500"
-                    >
-                      <option value="ALL">Tüm Kategoriler</option>
-                      {categories.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  )}
                 </div>
 
                 <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
@@ -2053,12 +2026,6 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                       <strong>{reviewReportData.stats.uncountedBoxCount}</strong> koli{' '}
                       <strong>değişmeyecektir</strong>.
                     </>
-                  )}
-                  {reviewCategory !== 'ALL' && (
-                    <span className="block mt-1 text-xs text-amber-800">
-                      Not: Kategori filtresi yalnızca görüntülenen tabloyu ve raporu daraltır;
-                      onayladığınızda oturumdaki tüm girilmiş kalemler işlenir.
-                    </span>
                   )}
                 </div>
 

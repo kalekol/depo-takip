@@ -1,11 +1,10 @@
-import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
 import { Product } from '../types';
 import {
   buildSharedBarcodeMap,
   calculateCompleteSet,
   normalizeBarcode,
 } from './setCalculator';
+import { formatLocalDateSlug } from './storage';
 
 export type SessionMode = 'SHIPMENT' | 'OUTBOUND' | 'COUNT';
 export type SessionViewMode = 'PACKAGE_DETAIL' | 'PRODUCT_SUMMARY';
@@ -175,7 +174,6 @@ export interface PackageSessionRow {
   productId: string;
   koliId: string;
   productName: string;
-  category: string;
   koliOrder: string;
   koliIndex: number;
   koliName: string;
@@ -199,7 +197,6 @@ export interface PackageSessionRow {
 export interface ProductSessionRow {
   productId: string;
   productName: string;
-  category: string;
   totalKoliCount: number;
   countedKoliCount: number;
   oldTotal: number;
@@ -389,8 +386,7 @@ export function computeEntrySummary(
 export function buildSessionReportData(
   products: Product[],
   draft: SessionDraft,
-  filter: SessionCountFilter,
-  categoryFilter: string = 'ALL'
+  filter: SessionCountFilter
 ): SessionReportData {
   const sharedMap = buildSharedBarcodeMap(products);
   const integrityMap = computeOutboundProductIntegrityMap(products, draft);
@@ -538,7 +534,6 @@ export function buildSessionReportData(
         productId: prod.id,
         koliId: pkg.koliId,
         productName: prod.name,
-        category: prod.category,
         koliOrder: `${pkg.koliIndex}/${sortedPkgs.length}`,
         koliIndex: pkg.koliIndex,
         koliName: pkg.name,
@@ -604,7 +599,6 @@ export function buildSessionReportData(
     allProductRows.push({
       productId: prod.id,
       productName: prod.name,
-      category: prod.category,
       totalKoliCount: sortedPkgs.length,
       countedKoliCount,
       oldTotal,
@@ -627,7 +621,6 @@ export function buildSessionReportData(
   }
 
   const filterPkgRow = (row: PackageSessionRow): boolean => {
-    if (categoryFilter !== 'ALL' && row.category !== categoryFilter) return false;
     if (filter === 'ALL_ITEMS') return true;
     if (filter === 'COUNTED_ONLY') return row.isCounted;
     if (filter === 'INCOMPLETE_ONLY') {
@@ -638,7 +631,6 @@ export function buildSessionReportData(
   };
 
   const filterProdRow = (row: ProductSessionRow): boolean => {
-    if (categoryFilter !== 'ALL' && row.category !== categoryFilter) return false;
     if (filter === 'ALL_ITEMS') return true;
     if (filter === 'COUNTED_ONLY') return row.countedKoliCount > 0;
     if (filter === 'INCOMPLETE_ONLY') {
@@ -701,7 +693,7 @@ export function formatDateTR(iso: string): string {
 }
 
 function getFileDateSlug(iso: string): string {
-  return iso.slice(0, 10);
+  return formatLocalDateSlug(iso);
 }
 
 export function getSessionFilterLabel(filter: SessionCountFilter, mode: SessionMode): string {
@@ -722,7 +714,8 @@ export function getSessionFilterLabel(filter: SessionCountFilter, mode: SessionM
     : 'Sadece Eklenenler';
 }
 
-export function exportSessionToXLSX(report: SessionReportData): void {
+export async function exportSessionToXLSX(report: SessionReportData): Promise<void> {
+  const XLSX = await import('xlsx');
   const workbook = XLSX.utils.book_new();
   const isShipment = report.mode === 'SHIPMENT';
   const isOutbound = report.mode === 'OUTBOUND';
@@ -914,10 +907,11 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
 
 export type PdfOrientation = 'landscape' | 'portrait';
 
-export function exportSessionToPDF(
+export async function exportSessionToPDF(
   report: SessionReportData,
   orientation: PdfOrientation = 'landscape'
-): void {
+): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const isShipment = report.mode === 'SHIPMENT';
   const isOutbound = report.mode === 'OUTBOUND';
   const isProductView = report.viewMode === 'PRODUCT_SUMMARY';
@@ -1301,7 +1295,6 @@ export function exportSessionToPDF(
       ctx.strokeRect(MARGIN_X, cursorY, TABLE_W, STRIP_H);
 
       const perRow = stripRowsCount === 2 ? Math.ceil(summaryItems.length / 2) : summaryItems.length;
-      const cellW = TABLE_W / perRow;
       const rowH = STRIP_H / stripRowsCount;
 
       if (stripRowsCount === 2) {
@@ -1315,7 +1308,12 @@ export function exportSessionToPDF(
       summaryItems.forEach((item, idx) => {
         const rIdx = Math.floor(idx / perRow);
         const cIdx = idx % perRow;
-        const cx = MARGIN_X + cIdx * cellW;
+        const rowItemCount =
+          rIdx === stripRowsCount - 1
+            ? summaryItems.length - rIdx * perRow
+            : perRow;
+        const itemW = TABLE_W / Math.max(1, rowItemCount);
+        const cx = MARGIN_X + cIdx * itemW;
         const cy = cursorY + rIdx * rowH;
 
         if (cIdx > 0) {
@@ -1330,12 +1328,12 @@ export function exportSessionToPDF(
         ctx.textAlign = 'left';
         ctx.fillStyle = '#64748B';
         ctx.font = `500 ${isPortrait ? 12 : 13}px ${FONT_FAMILY}`;
-        ctx.fillText(truncateText(ctx, item.label, cellW * 0.62), cx + 14, cy + rowH / 2);
+        ctx.fillText(truncateText(ctx, item.label, itemW * 0.62), cx + 14, cy + rowH / 2);
 
         ctx.textAlign = 'right';
         ctx.fillStyle = idx === summaryItems.length - 1 ? accentHex : '#0F172A';
         ctx.font = `700 ${isPortrait ? 15 : 16}px ${MONO_FAMILY}`;
-        ctx.fillText(item.value, cx + cellW - 14, cy + rowH / 2);
+        ctx.fillText(item.value, cx + itemW - 14, cy + rowH / 2);
       });
     } else {
       ctx.fillStyle = '#0F172A';

@@ -12,7 +12,6 @@ import {
   CheckCircle2,
   ChevronRight,
   Barcode,
-  Filter,
 } from 'lucide-react';
 
 interface DeleteManagerModalProps {
@@ -51,7 +50,6 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
   onDeletePackages,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(new Set());
 
   // Drill-down package deletion view
@@ -68,7 +66,6 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setSearchTerm('');
-    setCategoryFilter('ALL');
     setSelectedProductIds(new Set());
     setActiveProductId(null);
     setSelectedKoliIds(new Set());
@@ -97,28 +94,18 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
 
   const sharedBarcodeMap = useMemo(() => buildSharedBarcodeMap(products), [products]);
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    products.forEach((p) => {
-      if (p.category) set.add(p.category);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'tr'));
-  }, [products]);
-
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return products.filter((prod) => {
-      if (categoryFilter !== 'ALL' && prod.category !== categoryFilter) return false;
       if (!q) return true;
       if (prod.name.toLowerCase().includes(q)) return true;
-      if ((prod.category || '').toLowerCase().includes(q)) return true;
       return prod.packages.some(
         (pkg) =>
           pkg.name.toLowerCase().includes(q) ||
           (pkg.barcode || '').toLowerCase().includes(q)
       );
     });
-  }, [products, categoryFilter, searchTerm]);
+  }, [products, searchTerm]);
 
   const activeProduct = useMemo(
     () => (activeProductId ? products.find((p) => p.id === activeProductId) || null : null),
@@ -244,7 +231,7 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
           {
             key: p.id,
             primary: p.name,
-            secondary: `${p.category} · ${p.packages.length} koli · ${totalQty} adet`,
+            secondary: `${p.packages.length} koli · ${totalQty} adet`,
           },
         ],
         hasShared,
@@ -276,7 +263,7 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
           return {
             key: p.id,
             primary: p.name,
-            secondary: `${p.category} · ${p.packages.length} koli · ${qty} adet`,
+            secondary: `${p.packages.length} koli · ${qty} adet`,
           };
         }),
         hasShared,
@@ -629,25 +616,6 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
                     </button>
                   )}
                 </div>
-
-                {categories.length > 0 && (
-                  <div className="relative shrink-0">
-                    <Filter className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <select
-                      value={categoryFilter}
-                      onChange={(e) => setCategoryFilter(e.target.value)}
-                      aria-label="Kategori filtresi"
-                      className="min-h-[42px] pl-8 pr-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:border-slate-500"
-                    >
-                      <option value="ALL">Tüm Kategoriler</option>
-                      {categories.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -705,7 +673,7 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
                 </div>
               ) : filteredProducts.length === 0 ? (
                 <div className="py-14 px-6 text-center text-sm text-slate-500">
-                  Arama veya kategori filtresine uygun ürün bulunamadı.
+                  Aramaya uygun ürün bulunamadı.
                 </div>
               ) : (
                 filteredProducts.map((prod) => {
@@ -735,8 +703,6 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
                             {prod.name}
                           </div>
                           <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-1.5 tabular-nums">
-                            <span>{prod.category}</span>
-                            <span aria-hidden="true">·</span>
                             <span className="font-mono">{prod.packages.length} koli</span>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono">Stok: {totalQty}</span>

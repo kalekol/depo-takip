@@ -314,10 +314,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
           ) {
             return;
           }
-          if (
-            pendingSharedChoiceRef.current &&
-            pendingSharedChoiceRef.current.barcode.toLowerCase().trim() === normalizedScanned
-          ) {
+          if (pendingSharedChoiceRef.current) {
             return;
           }
           if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -919,7 +916,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
                 <option value="">Ürün Seçiniz...</option>
                 {products.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({p.category})
+                    {p.name}
                   </option>
                 ))}
               </select>
@@ -1128,8 +1125,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
                     )}
                   </div>
                   <div className="text-[11px] text-gray-600 truncate">
-                    {liveProd.category} · Koli {livePkg.koliIndex}/{liveProd.packages.length} ·{' '}
-                    {livePkg.name}
+                    Koli {livePkg.koliIndex}/{liveProd.packages.length} · {livePkg.name}
                   </div>
                 </div>
 

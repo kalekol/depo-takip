@@ -22,13 +22,16 @@ export function calculateCompleteSet(product: Product): CompleteSetStatus {
   let maxQty = -Infinity;
   let bottleneckIndex: number | undefined = undefined;
 
+  const getSafeQty = (q: number) => (Number.isFinite(q) ? Math.max(0, q) : 0);
+
   for (const pkg of product.packages) {
-    if (pkg.quantity < minQty) {
-      minQty = pkg.quantity;
+    const qty = getSafeQty(pkg.quantity);
+    if (qty < minQty) {
+      minQty = qty;
       bottleneckIndex = pkg.koliIndex;
     }
-    if (pkg.quantity > maxQty) {
-      maxQty = pkg.quantity;
+    if (qty > maxQty) {
+      maxQty = qty;
     }
   }
 
@@ -38,23 +41,26 @@ export function calculateCompleteSet(product: Product): CompleteSetStatus {
   // Calculate missing packages needed to get (minQty + 1) complete sets
   const nextTargetSet = minQty + 1;
   const missingPackagesForNextSet = product.packages
-    .filter((pkg) => pkg.quantity < nextTargetSet)
+    .filter((pkg) => getSafeQty(pkg.quantity) < nextTargetSet)
     .map((pkg) => ({
       koliIndex: pkg.koliIndex,
       koliName: pkg.name,
-      missingCount: nextTargetSet - pkg.quantity,
+      missingCount: nextTargetSet - getSafeQty(pkg.quantity),
     }));
 
   // Calculate missing packages needed to match the highest package quantity (maxQty)
   const missingPackagesToReachMax = product.packages
-    .filter((pkg) => pkg.quantity < maxQty)
-    .map((pkg) => ({
-      koliIndex: pkg.koliIndex,
-      koliName: pkg.name,
-      missingCount: maxQty - pkg.quantity,
-      currentQty: pkg.quantity,
-      targetQty: maxQty,
-    }));
+    .filter((pkg) => getSafeQty(pkg.quantity) < maxQty)
+    .map((pkg) => {
+      const qty = getSafeQty(pkg.quantity);
+      return {
+        koliIndex: pkg.koliIndex,
+        koliName: pkg.name,
+        missingCount: maxQty - qty,
+        currentQty: qty,
+        targetQty: maxQty,
+      };
+    });
 
   return {
     productId: product.id,
@@ -134,7 +140,7 @@ export function calculateWarehouseStats(products: Product[]) {
     totalCompleteSets += setStatus.completeSets;
 
     for (const pkg of prod.packages) {
-      totalPhysicalKoliCount += pkg.quantity;
+      totalPhysicalKoliCount += Number.isFinite(pkg.quantity) ? Math.max(0, pkg.quantity) : 0;
     }
 
     // A product is considered incomplete/warning ONLY when at least one package has stock (> 0)

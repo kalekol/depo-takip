@@ -1,5 +1,5 @@
 import React from 'react';
-import { Product, PackageItem } from '../types';
+import { Product, PackageItem, CompleteSetStatus } from '../types';
 import { calculateCompleteSet, normalizeBarcode, SharedBarcodeInfo } from '../lib/setCalculator';
 import { SwipeablePackageRow } from './SwipeablePackageRow';
 import {
@@ -15,27 +15,32 @@ interface ProductCardProps {
   sharedBarcodeMap?: Map<string, SharedBarcodeInfo>;
   matchedKoliIds?: string[];
   isShowingAllPackages?: boolean;
-  onToggleShowAllPackages?: () => void;
+  precomputedStatus?: CompleteSetStatus;
+  precomputedTotalBoxes?: number;
+  onToggleShowAllPackages?: (productId: string) => void;
   onEdit: (product: Product) => void;
   onDelete: (product: Product) => void;
   onOpenAdjust: (product: Product, pkg?: PackageItem) => void;
   onQuickAdjust: (product: Product, pkg: PackageItem, change: number) => void;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({
+export const ProductCard = React.memo<ProductCardProps>(({
   product,
   viewMode = 'BOTH',
   sharedBarcodeMap,
   matchedKoliIds,
   isShowingAllPackages = false,
+  precomputedStatus,
+  precomputedTotalBoxes,
   onToggleShowAllPackages,
   onEdit,
   onDelete,
   onOpenAdjust,
   onQuickAdjust,
 }) => {
-  const setStatus = calculateCompleteSet(product);
-  const totalBoxes = product.packages.reduce((sum, p) => sum + p.quantity, 0);
+  const setStatus = precomputedStatus ?? calculateCompleteSet(product);
+  const totalBoxes =
+    precomputedTotalBoxes ?? product.packages.reduce((sum, p) => sum + p.quantity, 0);
   const hasMissingPackages =
     setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
   const isOutOfStockAllZero = setStatus.maxPackageQty === 0;
@@ -50,7 +55,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   // If viewMode is 'PACKAGES_ONLY', render only the koli boxes
   if (viewMode === 'PACKAGES_ONLY') {
     return (
-      <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition-all duration-200 p-4 space-y-3">
+      <div className="[content-visibility:auto] [contain-intrinsic-size:auto_220px] bg-white rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition-all duration-200 p-4 space-y-3">
         <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
           <div>
             <h4 className="text-sm font-bold text-gray-900 leading-snug">{product.name}</h4>
@@ -75,7 +80,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             </span>
             <button
               type="button"
-              onClick={onToggleShowAllPackages}
+              onClick={() => onToggleShowAllPackages(product.id)}
               className="font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer shrink-0"
             >
               {isFilteredToMatched ? 'Tüm Kolileri Gör' : 'Sadece Eşleşen Koli'}
@@ -111,14 +116,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   // Sadece Ürün Bazlı Görünüm (PRODUCT_ONLY) -> Minimal ve okunabilir özet kartı
   if (viewMode === 'PRODUCT_ONLY') {
     return (
-      <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition-all duration-200 p-5 flex flex-col justify-between gap-4">
+      <div className="[content-visibility:auto] [contain-intrinsic-size:auto_200px] bg-white rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition-all duration-200 p-5 flex flex-col justify-between gap-4">
         <div>
           <div className="flex items-start justify-between gap-2">
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-gray-600 bg-gray-100 px-2 py-0.5 rounded-md">
-                {product.category}
-              </span>
-              <h3 className="text-base font-bold text-gray-900 leading-snug mt-1.5">{product.name}</h3>
+              <h3 className="text-base font-bold text-gray-900 leading-snug">{product.name}</h3>
             </div>
             <div className="flex items-center space-x-1 flex-shrink-0">
               <button
@@ -195,14 +197,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   // Koli Detaylı Görünüm (BOTH) -> Okunabilir, sade ve kompakt liste tasarımı
   return (
-    <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden">
+    <div className="[content-visibility:auto] [contain-intrinsic-size:auto_320px] bg-white rounded-2xl border border-gray-200/80 shadow-sm hover:shadow-md transition-all duration-200 flex flex-col overflow-hidden">
       {/* Üst Başlık & Aksiyonlar */}
       <div className="p-5 pb-3 border-b border-gray-100 flex items-start justify-between gap-3">
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-gray-600 bg-gray-100 px-2 py-0.5 rounded-md">
-            {product.category}
-          </span>
-          <h3 className="text-base font-bold text-gray-900 mt-1.5 leading-snug">{product.name}</h3>
+          <h3 className="text-base font-bold text-gray-900 leading-snug">{product.name}</h3>
         </div>
 
         <div className="flex items-center space-x-1 flex-shrink-0">
@@ -258,7 +257,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             </span>
             <button
               type="button"
-              onClick={onToggleShowAllPackages}
+              onClick={() => onToggleShowAllPackages(product.id)}
               className="font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer shrink-0"
             >
               {isFilteredToMatched ? 'Tüm Kolileri Gör' : 'Sadece Eşleşen Koli'}
@@ -304,5 +303,5 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       )}
     </div>
   );
-};
+});
 

@@ -20,18 +20,24 @@ export const stokDokumanRef = doc(db, 'depo-verileri', 'guncel-durum');
 /**
  * Pushes updated products and logs to Firebase Firestore in real-time
  */
-export async function syncToFirebase(products: Product[], logs: StockLogItem[]) {
+export async function syncToFirebase(
+  products: Product[],
+  logs: StockLogItem[],
+  updatedAtIso?: string
+): Promise<boolean> {
   try {
     await setDoc(
       stokDokumanRef,
       {
         products,
         logs,
-        sonGuncelleme: new Date().toISOString(),
+        sonGuncelleme: updatedAtIso || new Date().toISOString(),
       },
       { merge: true }
     );
+    return true;
   } catch (err) {
     console.error('Firebase senkronizasyon hatası:', err);
+    return false;
   }
 }

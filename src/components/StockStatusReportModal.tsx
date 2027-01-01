@@ -27,7 +27,6 @@ export const StockStatusReportModal: React.FC<StockStatusReportModalProps> = ({
   products,
 }) => {
   const [viewMode, setViewMode] = useState<StockReportViewMode>('PRODUCT_SUMMARY');
-  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [orientation, setOrientation] = useState<PdfOrientation>('landscape');
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -45,27 +44,19 @@ export const StockStatusReportModal: React.FC<StockStatusReportModalProps> = ({
     };
   }, []);
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    products.forEach((p) => {
-      if (p.category) set.add(p.category);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'tr'));
-  }, [products]);
-
   const report = useMemo(
-    () => buildStockStatusReport(products, categoryFilter, searchTerm),
-    [products, categoryFilter, searchTerm]
+    () => buildStockStatusReport(products, searchTerm),
+    [products, searchTerm]
   );
 
   if (!isOpen) return null;
 
   const isProductView = viewMode === 'PRODUCT_SUMMARY';
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     try {
       setPdfError(null);
-      exportStockStatusReportToPDF(report, viewMode, orientation);
+      await exportStockStatusReportToPDF(report, viewMode, orientation);
     } catch (err) {
       setPdfError(
         err instanceof Error
@@ -88,11 +79,6 @@ export const StockStatusReportModal: React.FC<StockStatusReportModalProps> = ({
     document.body.classList.add('stock-report-printing');
     requestAnimationFrame(() => {
       window.print();
-      setTimeout(() => {
-        document.body.classList.remove('stock-report-printing');
-        const el = document.getElementById('dynamic-print-page-style');
-        if (el) el.remove();
-      }, 600);
     });
   };
 
@@ -208,22 +194,6 @@ export const StockStatusReportModal: React.FC<StockStatusReportModalProps> = ({
             </button>
           </div>
 
-          {categories.length > 0 && (
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              aria-label="Kategori filtresi"
-              className="min-h-[40px] px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-medium text-slate-100 focus:outline-none focus:border-slate-500"
-            >
-              <option value="ALL">Tüm Kategoriler</option>
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
-          )}
-
           <div className="relative flex-1 min-w-[180px] max-w-xs">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -286,26 +256,34 @@ export const StockStatusReportModal: React.FC<StockStatusReportModalProps> = ({
             {/* Thin Single-Line Summary Strip */}
             <section className="bg-slate-50 border border-slate-300 rounded-md overflow-hidden">
               <div
-                className={`grid divide-y sm:divide-y-0 divide-x divide-slate-200 ${
+                className={`grid ${
                   orientation === 'portrait'
                     ? 'grid-cols-2'
                     : 'grid-cols-2 lg:grid-cols-4'
                 }`}
               >
-                <div className="px-3 py-2 flex items-center justify-between gap-2 bg-emerald-50/70">
+                <div
+                  className={`px-3 py-2 flex items-center justify-between gap-2 bg-emerald-50/70 border-r border-b border-slate-200 ${
+                    orientation === 'portrait' ? '' : 'lg:border-b-0'
+                  }`}
+                >
                   <span className="text-xs text-emerald-900 truncate">Tam Takım Ürün</span>
                   <span className="text-sm font-bold font-mono tabular-nums text-emerald-700">
                     {report.stats.completeProductCount}
                   </span>
                 </div>
-                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                <div
+                  className={`px-3 py-2 flex items-center justify-between gap-2 border-b border-slate-200 ${
+                    orientation === 'portrait' ? '' : 'lg:border-b-0 lg:border-r'
+                  }`}
+                >
                   <span className="text-xs text-slate-600 truncate">Toplam Tam Takım</span>
                   <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
                     {report.stats.totalCompleteSets}
                   </span>
                 </div>
                 <div
-                  className={`px-3 py-2 flex items-center justify-between gap-2 ${
+                  className={`px-3 py-2 flex items-center justify-between gap-2 border-r border-slate-200 ${
                     report.stats.incompleteProductCount > 0 ? 'bg-amber-50/80' : ''
                   }`}
                 >

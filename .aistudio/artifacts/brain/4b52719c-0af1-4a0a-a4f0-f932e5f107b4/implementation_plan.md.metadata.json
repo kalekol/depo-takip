@@ -1,0 +1,6 @@
+{
+  "summary":  "Uygulama genelinden tüm kategori sekmelerini, etiketlerini, filtrelerini ve form alanlarını; menüdeki Etiket Yazdır ve Excel / Rapor İndir seçeneklerini temiz bir şekilde kaldırma uygulama planı. Excel ile Yükle, oturum içi Excel İndir ve Stok Durum Raporu Yazdır/PDF İndir özellikleri korunacaktır.",
+  "updatedAt":  "2027-01-01T21:25:34.952612100Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

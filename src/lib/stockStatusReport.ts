@@ -1,14 +1,13 @@
-import { jsPDF } from 'jspdf';
 import { Product } from '../types';
 import { calculateCompleteSet } from './setCalculator';
 import { formatDateTR } from './stockSession';
+import { formatLocalDateSlug } from './storage';
 
 export type StockReportViewMode = 'PRODUCT_SUMMARY' | 'PACKAGE_DETAIL';
 
 export interface CompleteProductRow {
   productId: string;
   productName: string;
-  category: string;
   totalKoliCount: number;
   completeSets: number;
   totalPhysicalBoxes: number;
@@ -17,7 +16,6 @@ export interface CompleteProductRow {
 export interface IncompleteProductRow {
   productId: string;
   productName: string;
-  category: string;
   totalKoliCount: number;
   completeSets: number;
   maxPackageQty: number;
@@ -29,7 +27,6 @@ export interface CompletePackageRow {
   productId: string;
   koliId: string;
   productName: string;
-  category: string;
   koliOrder: string;
   koliName: string;
   barcode: string;
@@ -40,7 +37,6 @@ export interface IncompletePackageRow {
   productId: string;
   koliId: string;
   productName: string;
-  category: string;
   koliOrder: string;
   koliName: string;
   barcode: string;
@@ -60,7 +56,6 @@ export interface StockStatusReportStats {
 
 export interface StockStatusReportData {
   generatedAt: string;
-  categoryFilter: string;
   searchTerm: string;
   completeProducts: CompleteProductRow[];
   incompleteProducts: IncompleteProductRow[];
@@ -71,7 +66,6 @@ export interface StockStatusReportData {
 
 export function buildStockStatusReport(
   products: Product[],
-  categoryFilter: string = 'ALL',
   searchTerm: string = ''
 ): StockStatusReportData {
   const q = searchTerm.trim().toLowerCase();
@@ -89,12 +83,8 @@ export function buildStockStatusReport(
   );
 
   for (const prod of sortedProducts) {
-    if (categoryFilter !== 'ALL' && prod.category !== categoryFilter) continue;
-
     if (q) {
-      const prodHit =
-        prod.name.toLowerCase().includes(q) ||
-        (prod.category || '').toLowerCase().includes(q);
+      const prodHit = prod.name.toLowerCase().includes(q);
       const pkgHit = prod.packages.some(
         (pkg) =>
           pkg.name.toLowerCase().includes(q) ||
@@ -124,7 +114,6 @@ export function buildStockStatusReport(
       completeProducts.push({
         productId: prod.id,
         productName: prod.name,
-        category: prod.category || '-',
         totalKoliCount: sortedPkgs.length,
         completeSets: status.completeSets,
         totalPhysicalBoxes: totalPhysical,
@@ -135,7 +124,6 @@ export function buildStockStatusReport(
           productId: prod.id,
           koliId: pkg.koliId,
           productName: prod.name,
-          category: prod.category || '-',
           koliOrder: `${pkg.koliIndex}/${sortedPkgs.length}`,
           koliName: pkg.name,
           barcode: pkg.barcode || '',
@@ -152,7 +140,6 @@ export function buildStockStatusReport(
       incompleteProducts.push({
         productId: prod.id,
         productName: prod.name,
-        category: prod.category || '-',
         totalKoliCount: sortedPkgs.length,
         completeSets: status.completeSets,
         maxPackageQty: status.maxPackageQty,
@@ -166,7 +153,6 @@ export function buildStockStatusReport(
           productId: prod.id,
           koliId: pkg.koliId,
           productName: prod.name,
-          category: prod.category || '-',
           koliOrder: `${pkg.koliIndex}/${sortedPkgs.length}`,
           koliName: pkg.name,
           barcode: pkg.barcode || '',
@@ -180,7 +166,6 @@ export function buildStockStatusReport(
 
   return {
     generatedAt: new Date().toISOString(),
-    categoryFilter,
     searchTerm: searchTerm.trim(),
     completeProducts,
     incompleteProducts,
@@ -223,11 +208,12 @@ function truncateText(
   return clipped + '…';
 }
 
-export function exportStockStatusReportToPDF(
+export async function exportStockStatusReportToPDF(
   report: StockStatusReportData,
   viewMode: StockReportViewMode,
   orientation: 'landscape' | 'portrait' = 'landscape'
-): void {
+): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const isProductView = viewMode === 'PRODUCT_SUMMARY';
   const isPortrait = orientation === 'portrait';
 
@@ -716,6 +702,6 @@ export function exportStockStatusReportToPDF(
 
   const viewSlug = isProductView ? 'Urun' : 'Koli';
   const orientSlug = isPortrait ? 'Dikey' : 'Yatay';
-  const dateSlug = report.generatedAt.slice(0, 10);
+  const dateSlug = formatLocalDateSlug(report.generatedAt);
   pdf.save(`Stok_Durum_Raporu_${viewSlug}_${orientSlug}_${dateSlug}.pdf`);
 }

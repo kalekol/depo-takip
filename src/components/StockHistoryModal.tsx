@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { StockLogItem } from '../types';
+import { escapeCSVCell, formatLocalDateSlug } from '../lib/storage';
 import { X, History, Camera, Keyboard, User, ArrowDownRight, ArrowUpRight, Minus, Search, Download } from 'lucide-react';
 
 interface StockHistoryModalProps {
@@ -36,7 +37,7 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
 
   if (!isOpen) return null;
 
-  const esc = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const esc = (val: string) => escapeCSVCell(val);
 
   const exportLogsToCSV = () => {
     const headers = [
@@ -71,7 +72,7 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `depo_stok_tarihcesi_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `depo_stok_tarihcesi_${formatLocalDateSlug()}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

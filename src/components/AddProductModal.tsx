@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Product, PackageItem, CategoryItem } from '../types';
-import { Plus, Trash2, Box, Sparkles, X, FolderPlus, Link2 } from 'lucide-react';
-import { loadCategoriesFromStorage, saveCategoriesToStorage } from '../lib/storage';
+import { Product, PackageItem } from '../types';
+import { Plus, Trash2, Box, Sparkles, X, Link2 } from 'lucide-react';
 import { buildSharedBarcodeMap, normalizeBarcode } from '../lib/setCalculator';
 
 interface AddProductModalProps {
@@ -25,32 +24,19 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
-  const [category, setCategory] = useState('Gardırop & Dolap');
-  const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [newCatInput, setNewCatInput] = useState('');
-  const [showCatInput, setShowCatInput] = useState(false);
   const [notes, setNotes] = useState('');
   const [packages, setPackages] = useState<PackageItem[]>([]);
   const [showConfirmDelete, setShowConfirmDelete] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setShowConfirmDelete(false);
-      setFormError(null);
-      const loaded = loadCategoriesFromStorage();
-      setCategories(loaded);
-      if (loaded.length > 0 && !category) {
-        setCategory(loaded[0].name);
-      }
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    setShowConfirmDelete(false);
+    setFormError(null);
 
-  useEffect(() => {
     if (editingProduct) {
       setName(editingProduct.name);
       setSku(editingProduct.sku || '');
-      setCategory(editingProduct.category);
       setNotes(editingProduct.notes || '');
       setPackages((editingProduct.packages || []).map((p) => ({ ...p })));
     } else {
@@ -136,29 +122,22 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   };
 
   const handleGenerateAllBarcodes = () => {
-    const baseCode = Math.floor(1000 + Math.random() * 9000);
+    let baseCode = Math.floor(1000 + Math.random() * 9000);
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const candidateSet = packages.map(
+        (_, idx) => `8690900${baseCode}${String(idx + 1).padStart(2, '0')}`
+      );
+      const hasCollision = candidateSet.some((code) =>
+        otherSharedMap.has(normalizeBarcode(code))
+      );
+      if (!hasCollision) break;
+      baseCode = Math.floor(100000 + Math.random() * 900000);
+    }
     const updated = packages.map((pkg, idx) => ({
       ...pkg,
-      barcode: `8690900${baseCode}0${idx + 1}`,
+      barcode: `8690900${baseCode}${String(idx + 1).padStart(2, '0')}`,
     }));
     setPackages(updated);
-  };
-
-  const handleAddInlineCategory = () => {
-    if (!newCatInput.trim()) return;
-    const exists = categories.some(
-      (c) => c.name.toLowerCase() === newCatInput.trim().toLowerCase()
-    );
-    if (!exists) {
-      const nextCats = [...categories, { id: 'cat-' + Date.now(), name: newCatInput.trim() }];
-      saveCategoriesToStorage(nextCats);
-      setCategories(nextCats);
-      setCategory(newCatInput.trim());
-    } else {
-      setCategory(newCatInput.trim());
-    }
-    setNewCatInput('');
-    setShowCatInput(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -196,7 +175,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       {
         name: name.trim(),
         sku: editingProduct ? sku.trim() : '',
-        category,
+        ...(editingProduct?.category ? { category: editingProduct.category } : {}),
         notes: notes.trim(),
         packages: sanitizedPackages,
       },
@@ -251,50 +230,6 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   placeholder="Örn: Alesta 3 Kapaklı Aynalı Gardırop - Ceviz"
                   className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
                 />
-              </div>
-
-              <div className="md:col-span-3">
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-gray-700">Kategori</label>
-                  <button
-                    type="button"
-                    onClick={() => setShowCatInput(!showCatInput)}
-                    className="text-xs font-bold text-amber-700 hover:text-amber-800 flex items-center space-x-1"
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                    <span>{showCatInput ? 'Listeden Seç' : '+ Yeni Kategori Ekle'}</span>
-                  </button>
-                </div>
-                {showCatInput ? (
-                  <div className="flex items-center space-x-2">
-                    <input
-                      type="text"
-                      value={newCatInput}
-                      onChange={(e) => setNewCatInput(e.target.value)}
-                      placeholder="Yeni kategori adı girin..."
-                      className="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddInlineCategory}
-                      className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg transition"
-                    >
-                      Ekle & Seç
-                    </button>
-                  </div>
-                ) : (
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
-                  >
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.name}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
               </div>
 
               <div className="md:col-span-3">

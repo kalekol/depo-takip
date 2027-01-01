@@ -11,17 +11,12 @@ export interface Product {
   id: string;
   name: string; // e.g., "A Dolabı - 3 Kapaklı Ceviz"
   sku?: string; // Optional/Deprecated
-  category: string; // e.g., "Gardırop", "Yemek Masası"
+  category?: string; // Optional/Deprecated
   location?: string; // Optional/Deprecated
   minSetThreshold?: number; // Optional/Deprecated
   packages: PackageItem[]; // List of Koliler (1 to N boxes)
   notes?: string;
   updatedAt: string;
-}
-
-export interface CategoryItem {
-  id: string;
-  name: string;
 }
 
 export type ScanActionType = 'IN' | 'OUT' | 'INFO' | 'SET';

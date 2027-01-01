@@ -22,6 +22,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
   report,
 }) => {
   const [orientation, setOrientation] = useState<PdfOrientation>('landscape');
+  const [actionError, setActionError] = useState<string | null>(null);
   if (!isOpen || !report) return null;
 
   const isShipment = report.mode === 'SHIPMENT';
@@ -99,7 +100,18 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
 
           <button
             type="button"
-            onClick={() => exportSessionToXLSX(report)}
+            onClick={async () => {
+              try {
+                setActionError(null);
+                await exportSessionToXLSX(report);
+              } catch (err) {
+                setActionError(
+                  err instanceof Error
+                    ? `Excel oluşturulamadı: ${err.message}`
+                    : 'Excel indirilirken bir hata oluştu.'
+                );
+              }
+            }}
             className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -108,7 +120,18 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
 
           <button
             type="button"
-            onClick={() => exportSessionToPDF(report, orientation)}
+            onClick={async () => {
+              try {
+                setActionError(null);
+                await exportSessionToPDF(report, orientation);
+              } catch (err) {
+                setActionError(
+                  err instanceof Error
+                    ? `PDF oluşturulamadı: ${err.message}`
+                    : 'PDF indirilirken bir hata oluştu.'
+                );
+              }
+            }}
             className={`min-h-[40px] px-3.5 py-2 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer ${accentBtn}`}
           >
             <Download className="w-4 h-4 shrink-0" />
@@ -125,6 +148,19 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
           </button>
         </div>
       </div>
+
+      {actionError && (
+        <div className="bg-rose-950 border-b border-rose-800 text-rose-100 px-4 py-2 text-xs flex items-center justify-between gap-2 shrink-0">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="font-semibold underline shrink-0 cursor-pointer"
+          >
+            Kapat
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 overflow-auto p-3 sm:p-6 flex justify-center">
         <article
