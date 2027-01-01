@@ -148,21 +148,6 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     pendingSharedPickRef.current = pendingSharedPick;
   }, [pendingSharedPick]);
 
-  useEffect(() => {
-    if (!pendingSharedPick) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setPendingSharedPick(null);
-        if (!isCameraOpen) {
-          requestAnimationFrame(() => barcodeInputRef.current?.focus());
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pendingSharedPick, isCameraOpen]);
-
   const flushDraftSave = useCallback(() => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -414,7 +399,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
           videoRef.current,
           (code) => {
             if (cancelled) return;
-            if (pendingSharedPickRef.current) {
+            const norm = normalizeBarcode(code);
+            if (
+              pendingSharedPickRef.current &&
+              normalizeBarcode(pendingSharedPickRef.current.barcode) === norm
+            ) {
               return;
             }
             if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -1150,6 +1139,49 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
+                  </div>
+                )}
+
+                {pendingSharedPick && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-slate-900">
+                          Bu hangi ürünün?
+                        </div>
+                        <div className="text-xs text-slate-600 font-mono tabular-nums">
+                          {pendingSharedPick.barcode} · {pendingSharedPick.matches.length} ürün
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPendingSharedPick(null)}
+                        className="text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Vazgeç
+                      </button>
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-2">
+                      {pendingSharedPick.matches.map((match) => (
+                        <button
+                          key={makeEntryKey(match.product.id, match.pkg.koliId)}
+                          type="button"
+                          onClick={() => {
+                            applyScannedMatch(match);
+                            setPendingSharedPick(null);
+                          }}
+                          className="text-left p-2.5 rounded-lg bg-white border border-amber-200 hover:border-amber-500 transition cursor-pointer"
+                        >
+                          <div className="text-sm font-semibold text-slate-900 truncate">
+                            {match.product.name}
+                          </div>
+                          <div className="text-xs text-slate-600 font-mono tabular-nums">
+                            Koli {match.pkg.koliIndex}/{match.product.packages.length} · Stok:{' '}
+                            {match.pkg.quantity}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2222,134 +2254,6 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
           )}
         </div>
       </div>
-
-      {pendingSharedPick && (
-        <div
-          className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Ortak Barkod Ürün Seçimi"
-          onClick={() => {
-            setPendingSharedPick(null);
-            if (!isCameraOpen) {
-              requestAnimationFrame(() => barcodeInputRef.current?.focus());
-            }
-          }}
-        >
-          <div
-            className="bg-white w-full max-w-lg max-h-[85vh] rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className={`h-1.5 w-full shrink-0 ${accentBg}`} />
-
-            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-3 shrink-0">
-              <div className="min-w-0">
-                <h3 className="text-base font-bold text-slate-900 leading-tight">
-                  Bu hangi ürünün?
-                </h3>
-                <p className="text-xs text-slate-600 font-mono tabular-nums mt-0.5 truncate">
-                  {pendingSharedPick.barcode} · {pendingSharedPick.matches.length} ürün eşleşti
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingSharedPick(null);
-                  if (!isCameraOpen) {
-                    requestAnimationFrame(() => barcodeInputRef.current?.focus());
-                  }
-                }}
-                aria-label="Seçimi kapat"
-                className="min-h-[40px] min-w-[40px] rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition cursor-pointer shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-2 bg-slate-50/70">
-              {pendingSharedPick.matches.map((match) => {
-                const entryKey = makeEntryKey(match.product.id, match.pkg.koliId);
-                const sessionQty = draft.entries[entryKey]?.qty;
-                const hasSessionQty = typeof sessionQty === 'number' && sessionQty > 0;
-                const sessionBadgeText = !hasSessionQty
-                  ? null
-                  : isShipment
-                  ? `Listede: +${sessionQty}`
-                  : isOutbound
-                  ? `Çıkış: −${sessionQty}`
-                  : `Sayım: ${sessionQty}`;
-
-                return (
-                  <button
-                    key={entryKey}
-                    type="button"
-                    onClick={() => {
-                      applyScannedMatch(match);
-                      setPendingSharedPick(null);
-                      if (!isCameraOpen) {
-                        requestAnimationFrame(() => barcodeInputRef.current?.focus());
-                      }
-                    }}
-                    className={`w-full min-h-[60px] text-left px-3.5 py-3 rounded-xl bg-white border border-slate-200 transition flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 ${
-                      isShipment
-                        ? 'hover:border-emerald-400 hover:bg-emerald-50/40'
-                        : isOutbound
-                        ? 'hover:border-rose-400 hover:bg-rose-50/40'
-                        : 'hover:border-blue-400 hover:bg-blue-50/40'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-sm font-semibold text-slate-900 truncate">
-                        {match.product.name}
-                      </div>
-                      <div className="text-xs text-slate-600 truncate">
-                        Koli {match.pkg.koliIndex}/{match.product.packages.length} · {match.pkg.name}
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0 space-y-0.5 tabular-nums font-mono">
-                      <div className="text-xs text-slate-500">
-                        Stok: <strong className="text-slate-900">{match.pkg.quantity}</strong>
-                      </div>
-                      {sessionBadgeText && (
-                        <div
-                          className={`text-[11px] font-bold ${
-                            isShipment
-                              ? 'text-emerald-700'
-                              : isOutbound
-                              ? 'text-rose-700'
-                              : 'text-blue-700'
-                          }`}
-                        >
-                          {sessionBadgeText}
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="px-4 sm:px-5 py-3 border-t border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
-              <span className="text-xs text-slate-500 truncate">
-                Doğru ürüne dokunarak devam edin
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingSharedPick(null);
-                  if (!isCameraOpen) {
-                    requestAnimationFrame(() => barcodeInputRef.current?.focus());
-                  }
-                }}
-                className="min-h-[40px] px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition cursor-pointer whitespace-nowrap shrink-0"
-              >
-                Vazgeç
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {isPdfPreviewOpen && (
         <SessionPdfPreviewModal
