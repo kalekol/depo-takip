@@ -22,7 +22,7 @@ interface ProductCardProps {
   onQuickAdjust: (product: Product, pkg: PackageItem, change: number) => void;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({
+export const ProductCard = React.memo<ProductCardProps>(({
   product,
   viewMode = 'BOTH',
   sharedBarcodeMap,
@@ -304,5 +304,5 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       )}
     </div>
   );
-};
+});
 

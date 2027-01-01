@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { Product, PackageItem } from '../types';
 import { buildSharedBarcodeMap, normalizeBarcode } from '../lib/setCalculator';
 import {
@@ -538,10 +538,12 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     }));
   }, [isOutbound, enteredItems, outboundIntegrityMap]);
 
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const trimmedSearch = searchTerm.trim();
+  const deferredTrimmedSearch = deferredSearchTerm.trim();
   const searchMatches = useMemo<{ items: PackageRef[]; total: number }>(() => {
-    if (!trimmedSearch) return { items: [], total: 0 };
-    const q = trimmedSearch.toLowerCase();
+    if (!deferredTrimmedSearch) return { items: [], total: 0 };
+    const q = deferredTrimmedSearch.toLowerCase();
     const matched: PackageRef[] = [];
 
     for (const product of products) {
@@ -561,7 +563,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     }
 
     return { items: matched.slice(0, searchLimit), total: matched.length };
-  }, [products, trimmedSearch, searchLimit]);
+  }, [products, deferredTrimmedSearch, searchLimit]);
 
   const reviewReportData = useMemo<SessionReportData | null>(() => {
     if (step !== 'REVIEW') return null;
@@ -571,11 +573,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
   const activeReportForExport =
     step === 'DONE' && committedReport ? committedReport : reviewReportData;
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!activeReportForExport) return;
     try {
       setActionError(null);
-      exportSessionToXLSX(activeReportForExport);
+      await exportSessionToXLSX(activeReportForExport);
     } catch (e) {
       setActionError(
         e instanceof Error ? `Excel oluşturulamadı: ${e.message}` : 'Excel dosyası indirilemedi.'
@@ -583,11 +585,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     }
   };
 
-  const handleExportPdf = () => {
+  const handleExportPdf = async () => {
     if (!activeReportForExport) return;
     try {
       setActionError(null);
-      exportSessionToPDF(activeReportForExport);
+      await exportSessionToPDF(activeReportForExport);
     } catch (e) {
       setActionError(
         e instanceof Error ? `PDF oluşturulamadı: ${e.message}` : 'PDF dosyası indirilemedi.'

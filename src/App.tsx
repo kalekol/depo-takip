@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue, lazy, Suspense } from 'react';
 import { Product, PackageItem, StockLogItem, ScanActionType } from './types';
 import {
   loadProductsFromStorage,
@@ -15,17 +15,39 @@ import {
 } from './lib/setCalculator';
 import { Navbar } from './components/Navbar';
 import { ProductCard } from './components/ProductCard';
-import { QuickScanModal } from './components/QuickScanModal';
-import { BarcodePrintModal } from './components/BarcodePrintModal';
-import { AddProductModal } from './components/AddProductModal';
-import { StockAdjustModal } from './components/StockAdjustModal';
-import { StockHistoryModal } from './components/StockHistoryModal';
-import { CategoryManagerModal } from './components/CategoryManagerModal';
-import { ExportModal } from './components/ExportModal';
-import { ExcelImportModal } from './components/ExcelImportModal';
-import { DeleteManagerModal } from './components/DeleteManagerModal';
-import { StockSessionModal } from './components/StockSessionModal';
-import { StockStatusReportModal } from './components/StockStatusReportModal';
+const QuickScanModal = lazy(() =>
+  import('./components/QuickScanModal').then((m) => ({ default: m.QuickScanModal }))
+);
+const BarcodePrintModal = lazy(() =>
+  import('./components/BarcodePrintModal').then((m) => ({ default: m.BarcodePrintModal }))
+);
+const AddProductModal = lazy(() =>
+  import('./components/AddProductModal').then((m) => ({ default: m.AddProductModal }))
+);
+const StockAdjustModal = lazy(() =>
+  import('./components/StockAdjustModal').then((m) => ({ default: m.StockAdjustModal }))
+);
+const StockHistoryModal = lazy(() =>
+  import('./components/StockHistoryModal').then((m) => ({ default: m.StockHistoryModal }))
+);
+const CategoryManagerModal = lazy(() =>
+  import('./components/CategoryManagerModal').then((m) => ({ default: m.CategoryManagerModal }))
+);
+const ExportModal = lazy(() =>
+  import('./components/ExportModal').then((m) => ({ default: m.ExportModal }))
+);
+const ExcelImportModal = lazy(() =>
+  import('./components/ExcelImportModal').then((m) => ({ default: m.ExcelImportModal }))
+);
+const DeleteManagerModal = lazy(() =>
+  import('./components/DeleteManagerModal').then((m) => ({ default: m.DeleteManagerModal }))
+);
+const StockSessionModal = lazy(() =>
+  import('./components/StockSessionModal').then((m) => ({ default: m.StockSessionModal }))
+);
+const StockStatusReportModal = lazy(() =>
+  import('./components/StockStatusReportModal').then((m) => ({ default: m.StockStatusReportModal }))
+);
 import {
   SessionMode,
   SessionDraft,
@@ -990,30 +1012,32 @@ export default function App() {
     return products.find((p) => p.id === selectedProduct.id) || selectedProduct;
   }, [products, selectedProduct]);
 
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const normalizedSearch = searchTerm.trim().toLowerCase();
+  const deferredNormalizedSearch = deferredSearchTerm.trim().toLowerCase();
   const hasActiveSearch = normalizedSearch.length > 0;
 
   // Filtered Products + exact barcode-matched box IDs per product
   const searchResults = useMemo(() => {
-    if (!hasActiveSearch) return [];
+    if (!deferredNormalizedSearch) return [];
 
     return products
       .map((prod) => {
         const matchesMeta =
-          prod.name.toLowerCase().includes(normalizedSearch) ||
-          (prod.sku || '').toLowerCase().includes(normalizedSearch) ||
-          prod.category.toLowerCase().includes(normalizedSearch) ||
-          (prod.location || '').toLowerCase().includes(normalizedSearch) ||
-          prod.packages.some((pkg) => pkg.name.toLowerCase().includes(normalizedSearch));
+          prod.name.toLowerCase().includes(deferredNormalizedSearch) ||
+          (prod.sku || '').toLowerCase().includes(deferredNormalizedSearch) ||
+          prod.category.toLowerCase().includes(deferredNormalizedSearch) ||
+          (prod.location || '').toLowerCase().includes(deferredNormalizedSearch) ||
+          prod.packages.some((pkg) => pkg.name.toLowerCase().includes(deferredNormalizedSearch));
 
         const matchedBarcodePkgs = prod.packages.filter((pkg) => {
           const bc = (pkg.barcode || '').trim().toLowerCase();
-          return bc !== '' && bc.includes(normalizedSearch);
+          return bc !== '' && bc.includes(deferredNormalizedSearch);
         });
 
         const exactBarcodePkgs = prod.packages.filter((pkg) => {
           const bc = (pkg.barcode || '').trim().toLowerCase();
-          return bc !== '' && bc === normalizedSearch;
+          return bc !== '' && bc === deferredNormalizedSearch;
         });
 
         const matchesSearch = matchesMeta || matchedBarcodePkgs.length > 0;
@@ -1048,7 +1072,7 @@ export default function App() {
         return { product: prod, matchedKoliIds, setStatus };
       })
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  }, [products, normalizedSearch, hasActiveSearch, categoryFilter, stockStatusFilter]);
+  }, [products, deferredNormalizedSearch, categoryFilter, stockStatusFilter]);
 
   const filteredProducts = useMemo(() => searchResults.map((r) => r.product), [searchResults]);
 
@@ -2039,7 +2063,8 @@ export default function App() {
         </div>
       </footer>
 
-      {/* MODALS (conditionally mounted for fast startup and low idle memory) */}
+      {/* MODALS (lazy-loaded & conditionally mounted for fast startup and low idle memory) */}
+      <Suspense fallback={null}>
       {/* 1. Quick Barcode Scanner Modal (iOS Camera & USB/Laser) */}
       {isQuickScanOpen && (
         <QuickScanModal
@@ -2186,6 +2211,7 @@ export default function App() {
           products={products}
         />
       )}
+      </Suspense>
     </div>
   );
 }

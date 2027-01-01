@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
 import { Product } from '../types';
 import {
   buildSharedBarcodeMap,
@@ -722,7 +720,8 @@ export function getSessionFilterLabel(filter: SessionCountFilter, mode: SessionM
     : 'Sadece Eklenenler';
 }
 
-export function exportSessionToXLSX(report: SessionReportData): void {
+export async function exportSessionToXLSX(report: SessionReportData): Promise<void> {
+  const XLSX = await import('xlsx');
   const workbook = XLSX.utils.book_new();
   const isShipment = report.mode === 'SHIPMENT';
   const isOutbound = report.mode === 'OUTBOUND';
@@ -914,10 +913,11 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
 
 export type PdfOrientation = 'landscape' | 'portrait';
 
-export function exportSessionToPDF(
+export async function exportSessionToPDF(
   report: SessionReportData,
   orientation: PdfOrientation = 'landscape'
-): void {
+): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const isShipment = report.mode === 'SHIPMENT';
   const isOutbound = report.mode === 'OUTBOUND';
   const isProductView = report.viewMode === 'PRODUCT_SUMMARY';
