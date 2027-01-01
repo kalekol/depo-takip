@@ -99,9 +99,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              void exportSessionToXLSX(report);
-            }}
+            onClick={() => exportSessionToXLSX(report)}
             className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -110,9 +108,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              void exportSessionToPDF(report, orientation);
-            }}
+            onClick={() => exportSessionToPDF(report, orientation)}
             className={`min-h-[40px] px-3.5 py-2 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer ${accentBtn}`}
           >
             <Download className="w-4 h-4 shrink-0" />

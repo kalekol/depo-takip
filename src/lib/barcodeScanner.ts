@@ -48,54 +48,23 @@ export function getZXingReader(): BrowserMultiFormatReader {
   return zxingReader;
 }
 
-type NativeDetectorInstance = {
-  detect: (src: CanvasImageSource | ImageBitmapSource) => Promise<Array<{ rawValue: string }>>;
-};
-
-let cachedNativeImageDetector: NativeDetectorInstance | null | undefined;
-function getNativeImageDetector(): NativeDetectorInstance | null {
-  if (cachedNativeImageDetector !== undefined) return cachedNativeImageDetector;
-  if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
-    try {
-      const BarcodeDetectorClass = (
-        window as unknown as {
-          BarcodeDetector: new (opts?: unknown) => NativeDetectorInstance;
-        }
-      ).BarcodeDetector;
-      cachedNativeImageDetector = new BarcodeDetectorClass({
-        formats: [
-          'code_128',
-          'ean_13',
-          'code_39',
-          'upc_a',
-          'ean_8',
-          'qr_code',
-          'upc_e',
-          'code_93',
-          'itf',
-          'codabar',
-        ],
-      });
-      return cachedNativeImageDetector;
-    } catch {
-      cachedNativeImageDetector = null;
-      return null;
-    }
-  }
-  cachedNativeImageDetector = null;
-  return null;
-}
-
 /**
  * Scan an uploaded image file for barcodes using Native BarcodeDetector or ZXing
  */
 export async function scanBarcodeFromImageFile(file: File): Promise<string> {
   const imageUrl = URL.createObjectURL(file);
   try {
-    // 1. Try cached Native BarcodeDetector (Browser / Mobile GPU accelerated)
-    const detector = getNativeImageDetector();
-    if (detector) {
+    // 1. Try Native BarcodeDetector (Browser / Mobile GPU accelerated)
+    if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
       try {
+        const BarcodeDetectorClass = (
+          window as unknown as {
+            BarcodeDetector: new (opts?: unknown) => {
+              detect: (src: ImageBitmapSource) => Promise<Array<{ rawValue: string }>>;
+            };
+          }
+        ).BarcodeDetector;
+        const detector = new BarcodeDetectorClass();
         const img = new Image();
         img.src = imageUrl;
         await img.decode();
@@ -171,7 +140,6 @@ export async function startCameraStream(
           facingMode: { ideal: cameraFacingMode },
           width: { ideal: 1280 },
           height: { ideal: 720 },
-          frameRate: { ideal: 30 },
         },
         audio: false,
       });
@@ -252,8 +220,8 @@ export async function startCameraStream(
     if (!clean) return;
 
     const now = Date.now();
-    // Fast consecutive scan cooldown (0.6s) for rapid box counting
-    if (clean === lastScannedCode && now - lastScannedTime < 600) {
+    // Throttle duplicate scans within 1.1 seconds
+    if (clean === lastScannedCode && now - lastScannedTime < 1100) {
       return;
     }
     lastScannedCode = clean;
@@ -337,13 +305,11 @@ export async function startCameraStream(
     return null;
   };
 
-  const MAX_ZXING_WIDTH = 520;
+  const MAX_ZXING_WIDTH = 640;
 
   // Continuous Frame Processing Loop
   const processNextFrame = async () => {
     if (!isScanning) return;
-
-    const frameStart = performance.now();
 
     if (
       videoElement &&
@@ -370,14 +336,14 @@ export async function startCameraStream(
         }
 
         // 2. ZXing engine: always run when native detector is absent (e.g. iOS Safari),
-        //    or every 5th frame as a fast backup when native misses angled/glare barcodes.
-        const shouldRunZXing = !detectedCode && (!nativeDetector || frameCounter % 5 === 0);
+        //    or every 10th frame as a backup when native detector misses difficult codes.
+        const shouldRunZXing = !detectedCode && (!nativeDetector || frameCounter % 10 === 0);
         if (shouldRunZXing) {
           const vWidth = videoElement.videoWidth;
           const vHeight = videoElement.videoHeight;
 
-          const cropW = Math.floor(vWidth * 0.88);
-          const cropH = Math.floor(vHeight * 0.44);
+          const cropW = Math.floor(vWidth * 0.85);
+          const cropH = Math.floor(vHeight * 0.5);
           const cropX = Math.floor((vWidth - cropW) / 2);
           const cropY = Math.floor((vHeight - cropH) / 2);
 
@@ -402,12 +368,11 @@ export async function startCameraStream(
               targetRoiW,
               targetRoiH
             );
-            // GlobalHistogram every frame (fast 1D); HybridBinarizer every 3rd frame (shadows/QR)
-            detectedCode = tryZXingDecode(roiCanvas, frameCounter % 3 === 0);
+            detectedCode = tryZXingDecode(roiCanvas, frameCounter % 2 === 0);
           }
 
-          // 3. Downscaled full-frame fallback every 6th frame in case barcode is near edge
-          if (!detectedCode && frameCounter % 6 === 0 && fullCtx) {
+          // 3. Downscaled full-frame fallback every 4th frame in case barcode is near edge
+          if (!detectedCode && frameCounter % 4 === 0 && fullCtx) {
             const fullScale = vWidth > MAX_ZXING_WIDTH ? MAX_ZXING_WIDTH / vWidth : 1;
             const targetFullW = Math.max(1, Math.round(vWidth * fullScale));
             const targetFullH = Math.max(1, Math.round(vHeight * fullScale));
@@ -432,16 +397,14 @@ export async function startCameraStream(
     }
 
     if (isScanning) {
-      const elapsed = performance.now() - frameStart;
-      // Schedule immediately via rAF when frame decode was fast; only yield briefly on slow CPUs
-      if (nativeDetector || elapsed < 22) {
+      if (nativeDetector) {
         rafId = requestAnimationFrame(processNextFrame);
       } else {
         animationTimer = setTimeout(() => {
           if (isScanning) {
             rafId = requestAnimationFrame(processNextFrame);
           }
-        }, 12);
+        }, 25);
       }
     }
   };

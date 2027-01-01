@@ -1,6 +1,6 @@
 {
-  "summary":  "Barkod okuyucuda 0.6 sn seri okuma, yüksek hızlı 1D+QR tarama motoru iyileştirmeleri, liste/oturum akıcılığı optimizasyonu ve ağır pencerelerin sonradan yüklenmesi ile ilk açılış hızlandırma planı.",
-  "updatedAt":  "2027-01-01T18:44:52.222207356Z",
+  "summary":  "Tüm Excel/CSV çıktılarından Kategori sütununun kaldırılması, uygulama genelinde ince tek satırlık duyarlı özet şeridi tasarımına geçilmesi ve PDF/yazdırma için Yatay/Dikey A4 yön seçimi ile mobil/tablet/masaüstü uyumlu sayfa düzeni planı.",
+  "updatedAt":  "2027-01-01T17:15:19.242791293Z",
   "requestFeedback":  true,
   "userFacing":  true
 }

@@ -61,7 +61,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleDownloadExcel = () => {
     if (activeRowCount === 0) return;
-    void exportInventoryToXLSX(products, { scope, viewMode, category });
+    exportInventoryToXLSX(products, { scope, viewMode, category });
   };
 
   const handleDownloadCSV = () => {

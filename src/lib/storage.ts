@@ -1,5 +1,6 @@
 import { Product, StockLogItem, CategoryItem } from '../types';
 import { calculateCompleteSet, buildSharedBarcodeMap, normalizeBarcode } from './setCalculator';
+import * as XLSX from 'xlsx';
 
 const STORAGE_KEY_PRODUCTS = 'mobilya_stok_takip_products_v1';
 const STORAGE_KEY_LOGS = 'mobilya_stok_takip_logs_v1';
@@ -212,11 +213,10 @@ export function buildFilteredExportRows(
 /**
  * Downloads filtered inventory report as a real Excel (.xlsx) workbook with text-safe barcodes.
  */
-export async function exportInventoryToXLSX(
+export function exportInventoryToXLSX(
   products: Product[],
   options: ExportOptions
-): Promise<void> {
-  const XLSX = await import('xlsx');
+): void {
   const { productRows, packageRows } = buildFilteredExportRows(products, options);
   const dateStr = new Date().toISOString().slice(0, 10);
   const scopeSlug =

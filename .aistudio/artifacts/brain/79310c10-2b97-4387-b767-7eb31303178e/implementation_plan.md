@@ -1,82 +1,104 @@
-# Barkod Okuma ve Uygulama Geneli Hızlandırma Planı
+# Excel Sadeleştirme, Minimal Özet Şeridi ve Yatay/Dikey PDF Düzeni
 
-Kamera ile barkod okuma hızını belirgin şekilde artırıyor, arama ve oturum listelerindeki gereksiz yeniden çizimleri ortadan kaldırıyor ve ağır modülleri yalnızca gerektiğinde yükleyerek uygulamanın ilk açılışını hızlandırıyoruz.
+Uygulamanın tüm Excel/CSV dışa aktarma çıktılarından **Kategori** sütununu kaldırıyor, büyük/yüksek özet kutucuklarını uygulama genelinde ince tek satırlık duyarlı bir özet şeridine dönüştürüyor ve PDF indirme/yazdırma işlemlerine **Yatay / Dikey (A4)** yön seçimi ekleyerek mobil, tablet ve masaüstü ekranlarla tam uyum sağlıyoruz.
 
 ---
 
-## Kullanıcı Kararları ve Kapsam
+## Kullanıcı Kararları ve Önemli Tercihler
 
 > [!IMPORTANT]
-> İlk aşamada onayladığınız üç tercih planın tamamına uygulanacaktır.
+> İlk aşamada onayladığınız üç temel karar planın tamamına uygulanacaktır.
 
-- **Onaylanan Karar 1 (Seri Okuma Aralığı):** Aynı barkod arka arkaya okutulurken bekleme süresi `1.1 sn` yerine **`0.6 sn`** olarak ayarlanacaktır (aynı koliden birden fazla adet okuturken çok daha seri tepki).
-- **Onaylanan Karar 2 (Optimizasyon Odağı):** İyileştirmeler **kamera barkod okuyucu**, **liste/arama akıcılığı** ve **ilk açılış hızı** olmak üzere üç alanda birden uygulanacaktır.
-- **Onaylanan Karar 3 (Barkod Formatları):** Tüm yaygın **1D koli barkodları** ve **QR kodlar** desteklenmeye devam edecek; tarama sırası ve görüntü işleme bu formatlarda maksimum hıza ayarlanacaktır.
-
----
-
-## 1. Tespit Edilen Yavaşlık Kaynakları
-
-1. **Kamera Tarama Motoru:**
-   - Aynı barkod için `1.1 sn` bekleme süresi seri okutmayı yavaşlatıyordu.
-   - Destekli tarayıcılarda donanım hızlandırmalı okuyucu barkodu kaçırdığında yedek tarayıcı **10 karede bir** devreye giriyordu; bu da eğik veya parlayan etiketlerde gecikmeye yol açıyordu.
-   - Donanım okuyucusuz cihazlarda (ör. iOS Safari) her karede yapay bekleme (`setTimeout` + `requestAnimationFrame`), geniş görüntü alanı ve sık yapılan ağır tam-ekran gölgeleme taraması işlemciyi yoruyordu.
-   - Kamera akışı başlatılırken hedef kare hızı (`30 fps`) belirtilmiyordu ve fotoğraf taramasında algılayıcı her seferinde yeniden oluşturuluyordu.
-2. **Liste ve Oturum Akıcılığı:**
-   - *Sevkiyat Al / Çıkar / Depo Sayım* ekranlarında her `+` dokunuşu veya barkod okutması sonrası taslak kaydı ana ekranı da yeniden çiziyordu (taslak durumu değişmemiş olsa bile).
-   - Ana ekrandaki arama kutusuna her harf yazıldığında tüm ürün ve koli listesi anlık yeniden taranıyordu.
-   - Ürün kartları ve koli satırları gereksiz yere baştan çiziliyordu.
-3. **İlk Açılış Ağırlığı:**
-   - Excel dışa/içe aktarma, PDF oluşturma, barkod yazdırma, kategori/silme yönetimi ve rapor pencereleri açılışta hep birlikte yükleniyordu; bu da özellikle mobilde ilk açılış süresini uzatıyordu.
+- **Onaylanan Karar 1 (Excel/CSV Sadeleştirme):** Kategori sütunu yalnızca sevkiyat/sayım raporlarından değil, genel envanter dışa aktarma dahil **tüm rapor ve stok Excel (.xlsx) ve CSV çıktılarından** kaldırılacaktır. Ekran içi kategori filtreleme ve yeni ürün içeri aktarma şablonu (ürünlerin kategori bilgisiyle eklenebilmesi için) korunacaktır.
+- **Onaylanan Karar 2 (Özet Şeridi Tasarımı):** Uygulama genelindeki tüm özet kartları (ana ekran, stok durum raporu, sevkiyat/sayım inceleme ekranı, PDF önizleme ekranları ve indirilen PDF belgeleri) **ince, tek satırlık özet şeridi** düzenine geçirilecektir; her kalemde etiket ve sayısal değer yan yana, yüksekliği düşük ve kırılmadan sarılan yapıda olacaktır.
+- **Onaylanan Karar 3 (PDF ve Yazdırma Yönü):** PDF indirme ve yazdırma araç çubuklarına **Yatay / Dikey** seçici eklenecektir. Hem indirilen PDF dosyası hem de önizleme kağıdı ve tarayıcı yazdırma çıktısı seçilen A4 yönüne göre sütun genişliklerini, yazı boyutlarını ve satır başına sayfa kapasitesini otomatik yeniden hesaplayacaktır.
 
 ---
 
-## 2. Yapılacak Hızlandırma ve Optimizasyonlar
+## 1. Genel Bakış ve Temel Konsept
 
-### A. Kamera ve Barkod Motoru
-- **Seri Okuma Hızı:** Tekrar okuma eşiği `1100 ms` → **`600 ms`** değerine indirilir (kamera açılışında da `frameRate: { ideal: 30 }` ve hızlı odaklama istenir).
-- **Daha Çabuk Yedek Tarama:** Donanım hızlandırmalı okuyucu olan cihazlarda yedek tarama **10 karede bir yerine 5 karede bir** daha hafif orta şerit (ROI) üzerinde çalışır; böylece açılı/parlak etiketler yarı sürede yakalanır.
-- **Akıcı Kare Döngüsü:** Donanım okuyucusuz cihazlarda `setTimeout` beklemesi yalnızca uzun süren karelerden sonra devreye alınır; işlem hızlı biterse doğrudan bir sonraki karede taranır.
-- **Odaklı Tarama Alanı:** Orta tarama şeridi yatay 1D barkod ve QR kodlara uygun orana çekilip genişlik üst sınırı optimize edilir (`520 px`); hızlı histogram taraması her karede, ağır ışık dengeleme taraması ise daha seyrek çalıştırılır. Tam kare kenar kontrolü sıklığı dengelenerek telefonlarda ısınma ve takılma azaltılır.
-- **Önbellekli Algılayıcı ve Hızlı Fotoğraf Tarama:** Fotoğraftan barkod okuturken donanım algılayıcısı bir kez oluşturulup tekrar kullanılır; böylece ardışık fotoğraf okumaları hızlanır.
-- **Akıllı Kamera Modu:** Kamera açıldığında ortak barkod seçim penceresi veya eşleşmeyen barkod uyarısı açıksa gereksiz arka plan barkod eşleştirmeleri yapılmaz.
-
-### B. Liste, Arama ve Oturum Akıcılığı
-- **Ana Ekranı Koruyan Taslak Güncellemesi:** Oturum ekranında taslak bayrağı (taslak var/yok) gerçekten değişmedikçe ana ekran yeniden çizilmez; barkod okutma ve adet artırıp azaltma anında tepki verir.
-- **Gecikmesiz Arama:** Ana ekran ve oturum aramalarında `useDeferredValue` kullanılarak yazı yazma akıcılığı korunurken büyük listeler arayüzü kilitlemeden filtrelenir.
-- **Kart Önbellekleme (`React.memo`):** Ürün kartları ve ortak durum hesaplamaları yalnızca ilgili ürünün verisi değiştiğinde yeniden çizilir.
-- **Oturum İçi Tek Seferlik Hesap:** Ortak barkod haritası ve ürün başlangıç stok tabloları gereksiz tekrar hesaplanmadan tutulur.
-
-### C. İlk Açılış ve Paket Boyutu Optimizasyonu
-- **İhtiyaç Anında Yükleme (Lazy Loading):** Yalnızca kullanıcı tıkladığında açılan ağır pencereler (*Dışa Aktar*, *Excel İçeri Aktar*, *Barkod Yazdır*, *Stok Durum Raporu*, *Stok Geçmişi*, *Kategori Yönetimi*, *Silme Yönetimi*, *Sevkiyat/Sayım Oturumu*, *Hızlı Barkod Okut*) ana açılış paketinden ayrılır ve açıldığında anında yüklenir.
-- **Derleme Paket Bölümleme:** Büyük kütüphaneler (Excel, PDF, barkod motoru, veritabanı) ayrı önbelleklenebilir parçalara bölünür; güncelleme sonrası bile tarayıcı değişmeyen kütüphaneleri yeniden indirmez.
+- **Ne Yapar:** Raporların Excel/CSV tarafında PDF ile birebir tutarlı sade tablolar üretmesini sağlar; tüm ekranlarda gereksiz dikey yer kaplayan büyük istatistik kutularını kompakt, hızlı okunabilir bir şeride indirgeyerek ürün/koli tablolarına daha fazla alan açar; mobil, tablet ve masaüstünde hem canlı önizleme hem de PDF/yazdırma çıktısını seçilen sayfa yönüne göre otomatik ölçekler.
+- **Hedef Kullanıcı:** Depo ve sevkiyat görevlileri (telefonla barkod okutan saha personeli ve tablet/bilgisayardan rapor alıp yazdıran yöneticiler).
+- **Sağladığı Değer:** Daha fazla ürün satırının ilk bakışta görünmesi, daha temiz ve okunaklı çıktılar, tek tıkla yazıcıya uygun Yatay veya Dikey A4 raporu.
 
 ---
 
-## 3. Mimari Akış
+## 2. Kullanıcı Deneyimi ve Görsel Tasarım
 
+### Temel Kullanıcı Akışları
+1. **Excel / CSV Dışa Aktarma:** Kullanıcı *Dışa Aktar* penceresinden veya sevkiyat/sayım rapor ekranından dosya indirdiğinde tabloda **Kategori** sütunu olmadan doğrudan Ürün Adı, Koli/Adet, Barkod ve Durum bilgileriyle karşılaşır; barkod sütunu metin formatını korur.
+2. **Kompakt Özet Şeridi (Mobil · Tablet · Masaüstü):**
+   - **Masaüstünde:** Tüm özet metrikleri tek yatay şeritte, ince dikey ayırıcılarla yan yana dizilir (~40–44px yükseklik).
+   - **Tablette:** Gerektiğinde iki dengeli satıra veya esnek kaydırmaya düzgünce oturur, etiketler kesilmeden yan yana durur.
+   - **Mobilde:** Yatay boşlukları verimli kullanan 2 sütunlu kompakt satırlar veya esnek sarmalı şerit olarak gösterilir; ekran dışına taşma yaşanmaz.
+   - Ana ekrandaki etkileşimli özet kalemleri (*Sevk Edilebilir Tam Set* ve *Eksik Kolili Takım*) tıklanabilirliğini ve aktif vurgu stilini korur.
+3. **PDF / Yazdırma Yön Seçimi (Yatay / Dikey):**
+   - *Stok Durum Raporu* ve *Rapor Önizleme* üst çubuğunda kompakt bir **Yatay | Dikey** anahtarı yer alır.
+   - Seçim değiştiğinde canlı önizleme sayfasının genişlik/oran çerçevesi anında güncellenir (*Yatay*: geniş A4 görünümü, *Dikey*: daraltılmış dikey A4 görünümü).
+   - **PDF İndir** tıklandığında ilgili A4 yönüyle sütun oranları, başlık boşlukları, ince tek satırlık özet şeridi ve sayfa başına satır sayısı otomatik ayarlanır.
+   - **Yazdır** tıklandığında dinamik `@page` yön kuralı uygulanarak tarayıcı yazdırma önizlemesi seçilen Yatay veya Dikey A4 ölçüsüyle açılır.
+
+### Görsel Kimlik ve Tema
+- **Estetik Yön:** Sade, yüksek yoğunluklu endüstriyel depo paneli; kutu içinde kutu kalabalığından arındırılmış tek katmanlı yüzeyler.
+- **Renk Kullanımı:** Nötr beyaz/açık gri zemin ve ince sınır çizgileri (`slate-200`, `slate-900` koyu başlıklar); durum renkleri yalnızca anlamsal veri değerlerinde kullanılır (tamam/ekleme için zümrüt yeşili, çıkış/eksik uyarısı için gül kırmızısı, eksik koli uyarısı için kehribar/turuncu, sayım için mavi). Renk tek başına anlam taşımaz, daima metin etiketi veya işaret (`+`, `−`) eşlik eder.
+- **Tipografi ve Sayısal Hiza:** Tüm rakamlar, barkodlar ve sayaçlar eşit genişlikli (`tabular-nums` / monospace) dizilir; etiketler okunaklı küçük puntoda, sayılar belirgin kalınlıkta tek satırda yan yana yerleşir.
+- **Duyarlılık ve Dokunma Hedefleri:** Mobil ve tablette üst araç çubuğu kontrolleri en az 40px dokunma yüksekliğini korur ve taşmadan yeni satıra sığar; tablolar dar ekranlarda yatay kaydırmalıdır.
+
+---
+
+## 3. Önemli Ürün Kararları ve Gerekçeler
+
+- **Tek Tip İnce Özet Şeridi Bileşeni**
+  - *Seçilen Yaklaşım:* Büyük ikon kutulu/üç satırlı istatistik kartları yerine etiket + sayı yan yana duran ince, esnek bir şerit düzeni hem web arayüzünde hem de PDF belgelerinde kullanılacaktır.
+  - *Neden:* Kullanıcı özellikle kutucukların büyük ve uzun olmasından yakındı; dikey alanı yaklaşık %55–65 oranında geri kazandırıp ürün listelerini ve PDF tablolarını öne çıkarır.
+- **Dışa Aktarmada Barkod Güvenliği**
+  - *Seçilen Yaklaşım:* Kategori sütunu çıkarıldığında sola kayan barkod sütunu dizini yeniden hedeflenerek tüm Excel dosyalarında metin (`@`) biçimi korunacaktır.
+  - *Neden:* Uzun sayısal barkodların Excel tarafından bilimsel gösterime (`8.69E+12`) çevrilmesini önlemek.
+- **PDF'de Dinamik Yön ve Sayfa Matematiği**
+  - *Seçilen Yaklaşım:* Dikey modda sayfa genişliği daraldığı için yazı boyutları, hücre iç boşlukları, özet şeridi yerleşimi (tek satırda sığmazsa 2 satırlı ince şerit) ve sütun genişlikleri oransal olarak dikey A4'e uyarlanacak; yatay modda geniş tablo düzeni kullanılacaktır.
+  - *Alternatif:* Sadece yatay görüntüyü küçültüp dikey sayfaya basmak düşünüldü ancak yazılar gereksiz küçüleceğinden doğrudan yön bazlı yerleşim tercih edildi.
+- **İçeri Aktarma Şablonunun Korunması**
+  - *Seçilen Yaklaşım:* Örnek içeri aktarma şablonunda kategori sütunu bırakılırken, tüm dışa aktarma (rapor + genel stok Excel/CSV) çıktılarından kaldırılır.
+  - *Neden:* Yeni ürün ekleme akışı kategori eşleştirmesiyle çalışmaya devam ederken kullanıcının dışarı aldığı hiçbir raporda kategori yer almaz.
+
+---
+
+## 4. Teknik Mimari ve Veri Stratejisi
+
+### Bileşen ve Veri Akışı Diyagramı
 ```text
-İlk Açılış (Hafif Ana Paket)
-  ├── Ana Ekran + Özet Şeridi + Arama (useDeferredValue + memo kartlar)
-  └── İhtiyaç Anında Yüklenen Modüller (React.lazy + Suspense)
-        ├── Kamera Tarama ──► Donanım Hızlı Yol (600ms seri okuma)
-        │                        └── Kaçarsa 5 karede bir hızlı ROI yedek
-        ├── Excel / CSV Araçları (yalnızca açılınca yüklenir)
-        └── PDF / Yazdırma Araçları (yalnızca açılınca yüklenir)
+┌──────────────────────────────────────────────────────────────────────┐
+│                         VERİ VE HESAPLAMA                            │
+│  Ürün & Koli Stoku  ──►  Rapor Oluşturucular (Sevkiyat/Sayım/Durum)  │
+│                              │                                       │
+│            ┌─────────────────┼─────────────────┐                     │
+│            ▼                 ▼                 ▼                     │
+│   Excel / CSV Çıktısı    PDF Motoru       Canlı Önizleme / Yazdır    │
+│   (Kategori YOK,         (Yatay/Dikey     (A4 oranlı önizleme +      │
+│    barkod metin @)        A4 + ince        dinamik @page yönü)       │
+│                           özet şeridi)                               │
+└──────────────────────────────────────────────────────────────────────┘
+                               │
+                               ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│                      DUYARLI ARAYÜZ KATMANI                          │
+│  • Ana Ekran: İnce tek satırlık tıklanabilir özet şeridi             │
+│  • Dışa Aktar Penceresi: Kategori sütunsuz Excel/CSV önizleme        │
+│  • Sevkiyat / Sayım İnceleme: Kompakt şerit + kategori sütunsuz      │
+│  • Rapor Önizleme (Sevkiyat/Sayım): Yatay/Dikey seçici + ince şerit  │
+│  • Stok Durum Raporu: Yatay/Dikey seçici + ince şerit + yazdırma     │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
----
-
-## 4. Önemli Kararlar ve Gerekçeler
-
-- **600ms Seri Okuma + Farklı Barkodda Sıfır Bekleme**
-  - *Neden:* Aynı koliden hızlıca 3–4 adet okutmak akıcı olur; farklı koliler okutulduğunda ise zaten hiç bekleme uygulanmaz.
-- **Tüm Yaygın 1D ve QR Formatlarını Koruyarak ROI Optimizasyonu**
-  - *Neden:* Kullanıcı QR ve tüm 1D barkodları kullandığı için format eksiltmeden, taranan piksel alanını ve yedek tarama sıklığını iyileştirerek güvenli hız artışı elde edilir.
-- **Ağır Modüllerin Sonradan Yüklenmesi**
-  - *Neden:* Mobilde açılışta Excel ve PDF kütüphanelerinin indirilip çalıştırılmasına gerek kalmaz; kullanıcı rapor veya dışa aktarma açtığında yüklenir ve tarayıcı önbelleğinde kalır.
+### Etkileşimli Bileşen ve Durum Eşleşmesi
+- **Özet Şeridi (Tüm Ekranlar):** Ana ekranda `READY` ve `MISSING` sekmelerine geçiş yapan düğme işlevleri korunur; sevkiyat/sayım inceleme ve rapor ekranlarında mevcut istatistik verilerini doğrudan tek satırlık `etiket · değer` çiftleri halinde yansıtır.
+- **Excel / CSV Dışa Aktarma:** Hem sevkiyat/sayım/çıkış hem genel envanter (ürün özeti ve koli detay) dışa aktarımları kategori sütununu atlar; kolon genişlikleri (`!cols`) kalan sütun sayısına göre güncellenir; barkod sütunu yeni indeksine göre metin (`@`) olarak işaretlenir. *Dışa Aktar* canlı önizleme tablosu da kategori sütunu olmadan aynı yapıyı gösterir.
+- **Yatay / Dikey Yön Seçici:** `orientation: 'landscape' | 'portrait'` durumu rapor önizleme ve stok durum raporu araç çubuklarında yönetilir; varsayılan değer geniş tablolar için `landscape` olarak başlar, tek tıkla `portrait` moduna geçer. Değişiklik anında:
+  - Önizleme sayfasının maksimum genişliği ve iç boşlukları güncellenir.
+  - Yazdırma sırasında dinamik bir `<style>` kuralı (`@page { size: A4 landscape|portrait; margin: 6mm–8mm; }`) uygulanır ve yazdırma bittiğinde temizlenir.
+  - İndirilen PDF dosyası sayfa boyutlarını, ince tek satırlık özet şeridini, başlık sarma/kesme limitlerini ve sayfa başına düşen satır sayısını seçilen yöne göre hesaplar.
+- **Ekran Boyutlarına Göre Uyarlama:** Özet şeritleri ve rapor araç çubukları esnek `flex-wrap` / duyarlı sütun geçişleriyle `375px` telefon, `768px` tablet ve `1280px+` masaüstünde yatay taşma veya kesilme olmadan düzenlenir.
 
 ### Doğrulama Kapsamı
-- Kamera tarama motorunun mevcut tüm yaygın 1D + QR formatlarıyla `600 ms` tekrar aralığında çalışması.
-- Oturum ekranında barkod okutma ve adet değişimlerinde ana ekranın gereksiz yeniden çizilmemesi.
-- Derleme (`compile_applet`) ve tip kontrolü (`lint_applet`) ile tüm lazy-load ve paket bölme yapılandırmasının hatasız doğrulanması.
+- Derleme ve tip kontrolü (`compile_applet` ve `lint_applet`) ile sıfır hata teyidi.
+- Tüm Excel/CSV ve PDF dışa aktarım fonksiyonlarında `Kategori` başlığı/sütunu kalmadığının ve barkod metin biçimi indekslerinin doğru sütuna baktığının doğrulanması.
