@@ -1,104 +1,83 @@
-# Excel Sadeleştirme, Minimal Özet Şeridi ve Yatay/Dikey PDF Düzeni
+# Ortak Barkod Ürün Seçim Penceresi Düzeltmesi
 
-Uygulamanın tüm Excel/CSV dışa aktarma çıktılarından **Kategori** sütununu kaldırıyor, büyük/yüksek özet kutucuklarını uygulama genelinde ince tek satırlık duyarlı bir özet şeridine dönüştürüyor ve PDF indirme/yazdırma işlemlerine **Yatay / Dikey (A4)** yön seçimi ekleyerek mobil, tablet ve masaüstü ekranlarla tam uyum sağlıyoruz.
+**Sevkiyat Al**, **Sevkiyat Çıkar** ve **Depo Sayım** ekranlarında ortak bir barkod okutulduğunda üst sabit alana sıkışıp aşağı inmeyen **"Bu hangi ürünün?"** seçim bölümünü, ekranın ortasında açılan ve rahatça kaydırılabilen bağımsız bir pencereye taşıyoruz.
 
 ---
 
-## Kullanıcı Kararları ve Önemli Tercihler
+## Kullanıcı Kararları ve Kapsam
 
 > [!IMPORTANT]
-> İlk aşamada onayladığınız üç temel karar planın tamamına uygulanacaktır.
+> Onaylanan tercihlerinize göre yalnızca aşağıdaki kapsam uygulanacaktır.
 
-- **Onaylanan Karar 1 (Excel/CSV Sadeleştirme):** Kategori sütunu yalnızca sevkiyat/sayım raporlarından değil, genel envanter dışa aktarma dahil **tüm rapor ve stok Excel (.xlsx) ve CSV çıktılarından** kaldırılacaktır. Ekran içi kategori filtreleme ve yeni ürün içeri aktarma şablonu (ürünlerin kategori bilgisiyle eklenebilmesi için) korunacaktır.
-- **Onaylanan Karar 2 (Özet Şeridi Tasarımı):** Uygulama genelindeki tüm özet kartları (ana ekran, stok durum raporu, sevkiyat/sayım inceleme ekranı, PDF önizleme ekranları ve indirilen PDF belgeleri) **ince, tek satırlık özet şeridi** düzenine geçirilecektir; her kalemde etiket ve sayısal değer yan yana, yüksekliği düşük ve kırılmadan sarılan yapıda olacaktır.
-- **Onaylanan Karar 3 (PDF ve Yazdırma Yönü):** PDF indirme ve yazdırma araç çubuklarına **Yatay / Dikey** seçici eklenecektir. Hem indirilen PDF dosyası hem de önizleme kağıdı ve tarayıcı yazdırma çıktısı seçilen A4 yönüne göre sütun genişliklerini, yazı boyutlarını ve satır başına sayfa kapasitesini otomatik yeniden hesaplayacaktır.
+- **Onaylanan Karar 1 (Sunum Şekli):** Ortak barkod eşleşmeleri ekranın ortasında açılan, sabit başlıklı ve iç listesi serbestçe kaydırılabilen bağımsız bir pencere olarak açılacaktır.
+- **Onaylanan Karar 2 (Kapsam):** Bu değişiklik yalnızca **Sevkiyat Al**, **Sevkiyat Çıkar** ve **Depo Sayım** ekranlarında uygulanacaktır; **Hızlı Barkod Okut** ekranına dokunulmayacaktır.
 
 ---
 
-## 1. Genel Bakış ve Temel Konsept
+## 1. Sorunun Nedeni ve Sağlanan İyileştirme
 
-- **Ne Yapar:** Raporların Excel/CSV tarafında PDF ile birebir tutarlı sade tablolar üretmesini sağlar; tüm ekranlarda gereksiz dikey yer kaplayan büyük istatistik kutularını kompakt, hızlı okunabilir bir şeride indirgeyerek ürün/koli tablolarına daha fazla alan açar; mobil, tablet ve masaüstünde hem canlı önizleme hem de PDF/yazdırma çıktısını seçilen sayfa yönüne göre otomatik ölçekler.
-- **Hedef Kullanıcı:** Depo ve sevkiyat görevlileri (telefonla barkod okutan saha personeli ve tablet/bilgisayardan rapor alıp yazdıran yöneticiler).
-- **Sağladığı Değer:** Daha fazla ürün satırının ilk bakışta görünmesi, daha temiz ve okunaklı çıktılar, tek tıkla yazıcıya uygun Yatay veya Dikey A4 raporu.
+- **Mevcut Sorun:** Ortak barkod seçim kartı kamera ve arama çubuğunun bulunduğu sabit üst şeridin içinde açıldığı için çok sayıda eşleşen ürün olduğunda pencere dışına taşıyor ve kaydırılamıyordu; özellikle mobilde kamera açıkken alt sıradaki ürünlere ulaşılamıyordu.
+- **Çözüm:** Seçim listesi üst alandan tamamen çıkarılarak ekranın ortasında açılan `max-h` sınırlı bir seçim penceresine taşınır. Başlık ve **Vazgeç** düğmesi sabit kalır; ürün listesi telefon, tablet ve masaüstünde dokunmatik/fare ile pürüzsüzce aşağı yukarı kaydırılır.
+- **Yanlış Okuma Koruması:** Seçim penceresi açıkken kamera arka planda başka bir barkod okursa mevcut seçim ekranını ezmeden bekler; kullanıcı ürün seçtiğinde veya pencereyi kapattığında tarama kaldığı yerden devam eder.
 
 ---
 
 ## 2. Kullanıcı Deneyimi ve Görsel Tasarım
 
-### Temel Kullanıcı Akışları
-1. **Excel / CSV Dışa Aktarma:** Kullanıcı *Dışa Aktar* penceresinden veya sevkiyat/sayım rapor ekranından dosya indirdiğinde tabloda **Kategori** sütunu olmadan doğrudan Ürün Adı, Koli/Adet, Barkod ve Durum bilgileriyle karşılaşır; barkod sütunu metin formatını korur.
-2. **Kompakt Özet Şeridi (Mobil · Tablet · Masaüstü):**
-   - **Masaüstünde:** Tüm özet metrikleri tek yatay şeritte, ince dikey ayırıcılarla yan yana dizilir (~40–44px yükseklik).
-   - **Tablette:** Gerektiğinde iki dengeli satıra veya esnek kaydırmaya düzgünce oturur, etiketler kesilmeden yan yana durur.
-   - **Mobilde:** Yatay boşlukları verimli kullanan 2 sütunlu kompakt satırlar veya esnek sarmalı şerit olarak gösterilir; ekran dışına taşma yaşanmaz.
-   - Ana ekrandaki etkileşimli özet kalemleri (*Sevk Edilebilir Tam Set* ve *Eksik Kolili Takım*) tıklanabilirliğini ve aktif vurgu stilini korur.
-3. **PDF / Yazdırma Yön Seçimi (Yatay / Dikey):**
-   - *Stok Durum Raporu* ve *Rapor Önizleme* üst çubuğunda kompakt bir **Yatay | Dikey** anahtarı yer alır.
-   - Seçim değiştiğinde canlı önizleme sayfasının genişlik/oran çerçevesi anında güncellenir (*Yatay*: geniş A4 görünümü, *Dikey*: daraltılmış dikey A4 görünümü).
-   - **PDF İndir** tıklandığında ilgili A4 yönüyle sütun oranları, başlık boşlukları, ince tek satırlık özet şeridi ve sayfa başına satır sayısı otomatik ayarlanır.
-   - **Yazdır** tıklandığında dinamik `@page` yön kuralı uygulanarak tarayıcı yazdırma önizlemesi seçilen Yatay veya Dikey A4 ölçüsüyle açılır.
+### Kullanıcı Akışı
+1. Kullanıcı **Sevkiyat Al**, **Sevkiyat Çıkar** veya **Depo Sayım** ekranında kamera veya barkod okuyucuyla birden fazla ürüne ait ortak bir barkod okutur.
+2. Arka plan hafif karartılır ve ekranın ortasında **"Bu hangi ürünün?"** penceresi açılır.
+3. Üst bölümde barkod numarası, toplam eşleşen ürün sayısı ve kapatma (`X`) düğmesi sabit görünür.
+4. Orta bölümdeki ürün listesi tek eksende kaydırılır; her satırda ürün adı, koli sırası (`Koli X/Y`), mevcut stok ve varsa bu oturumda eklenen/sayılan adet net ve yan yana (`tabular-nums`) yer alır.
+5. Kullanıcı bir ürüne dokunduğunda işlem ilgili ürüne işlenir, pencere kapanır ve odak yeniden taramaya döner.
+6. Dış alana dokunma, `ESC` tuşu veya alttaki **Vazgeç** düğmesi ile seçim iptal edilebilir.
 
-### Görsel Kimlik ve Tema
-- **Estetik Yön:** Sade, yüksek yoğunluklu endüstriyel depo paneli; kutu içinde kutu kalabalığından arındırılmış tek katmanlı yüzeyler.
-- **Renk Kullanımı:** Nötr beyaz/açık gri zemin ve ince sınır çizgileri (`slate-200`, `slate-900` koyu başlıklar); durum renkleri yalnızca anlamsal veri değerlerinde kullanılır (tamam/ekleme için zümrüt yeşili, çıkış/eksik uyarısı için gül kırmızısı, eksik koli uyarısı için kehribar/turuncu, sayım için mavi). Renk tek başına anlam taşımaz, daima metin etiketi veya işaret (`+`, `−`) eşlik eder.
-- **Tipografi ve Sayısal Hiza:** Tüm rakamlar, barkodlar ve sayaçlar eşit genişlikli (`tabular-nums` / monospace) dizilir; etiketler okunaklı küçük puntoda, sayılar belirgin kalınlıkta tek satırda yan yana yerleşir.
-- **Duyarlılık ve Dokunma Hedefleri:** Mobil ve tablette üst araç çubuğu kontrolleri en az 40px dokunma yüksekliğini korur ve taşmadan yeni satıra sığar; tablolar dar ekranlarda yatay kaydırmalıdır.
+### Görsel Düzen
+- **Duyarlı Boyutlandırma:** Mobilde kenarlardan rahat boşluklu (`max-w-lg`, en fazla ekran yüksekliğinin `%85`'i); tablet ve masaüstünde dengeli ortalanmış tek sütun/iki sütunlu temiz satır listesi.
+- **Tek Kaydırma Alanı:** İç içe kaydırma kullanılmaz; yalnızca ürün listesi alanı kayar (`overscroll-contain`), böylece mobilde dokunmatik kaydırma takılmaz.
+- **Tutarlı Renk Vurgusu:** Aktif oturum moduna uygun vurgu rengi kullanılır (Sevkiyat Al: zümrüt yeşili, Sevkiyat Çıkar: gül kırmızısı, Depo Sayım: mavi).
 
 ---
 
-## 3. Önemli Ürün Kararları ve Gerekçeler
+## 3. Önemli Kararlar ve Gerekçeler
 
-- **Tek Tip İnce Özet Şeridi Bileşeni**
-  - *Seçilen Yaklaşım:* Büyük ikon kutulu/üç satırlı istatistik kartları yerine etiket + sayı yan yana duran ince, esnek bir şerit düzeni hem web arayüzünde hem de PDF belgelerinde kullanılacaktır.
-  - *Neden:* Kullanıcı özellikle kutucukların büyük ve uzun olmasından yakındı; dikey alanı yaklaşık %55–65 oranında geri kazandırıp ürün listelerini ve PDF tablolarını öne çıkarır.
-- **Dışa Aktarmada Barkod Güvenliği**
-  - *Seçilen Yaklaşım:* Kategori sütunu çıkarıldığında sola kayan barkod sütunu dizini yeniden hedeflenerek tüm Excel dosyalarında metin (`@`) biçimi korunacaktır.
-  - *Neden:* Uzun sayısal barkodların Excel tarafından bilimsel gösterime (`8.69E+12`) çevrilmesini önlemek.
-- **PDF'de Dinamik Yön ve Sayfa Matematiği**
-  - *Seçilen Yaklaşım:* Dikey modda sayfa genişliği daraldığı için yazı boyutları, hücre iç boşlukları, özet şeridi yerleşimi (tek satırda sığmazsa 2 satırlı ince şerit) ve sütun genişlikleri oransal olarak dikey A4'e uyarlanacak; yatay modda geniş tablo düzeni kullanılacaktır.
-  - *Alternatif:* Sadece yatay görüntüyü küçültüp dikey sayfaya basmak düşünüldü ancak yazılar gereksiz küçüleceğinden doğrudan yön bazlı yerleşim tercih edildi.
-- **İçeri Aktarma Şablonunun Korunması**
-  - *Seçilen Yaklaşım:* Örnek içeri aktarma şablonunda kategori sütunu bırakılırken, tüm dışa aktarma (rapor + genel stok Excel/CSV) çıktılarından kaldırılır.
-  - *Neden:* Yeni ürün ekleme akışı kategori eşleştirmesiyle çalışmaya devam ederken kullanıcının dışarı aldığı hiçbir raporda kategori yer almaz.
+- **Bağımsız Ortalanmış Pencere**
+  - *Seçilen Yaklaşım:* Sabit üst kontrol şeridi yerine üst katmanda açılan ortalanmış seçim penceresi.
+  - *Neden:* Kamera görüntüsü ve arama çubuğu açıkken bile kullanılabilir ekran yüksekliğinin tamamını ürün seçimine ayırır; tüm ekran boyutlarında en alttaki ürünlere kesin erişim sağlar.
+- **Kamera Çakışmasını Önleme**
+  - *Seçilen Yaklaşım:* Seçim penceresi açıkken yeni kamera okumalarının geçici olarak yok sayılması.
+  - *Neden:* Kullanıcı listeden doğru ürünü kaydırıp seçerken kameranın başka bir koliyi algılayıp listeyi kapatmasını önler.
 
 ---
 
-## 4. Teknik Mimari ve Veri Stratejisi
+## 4. Teknik Akış Diyagramı
 
-### Bileşen ve Veri Akışı Diyagramı
 ```text
-┌──────────────────────────────────────────────────────────────────────┐
-│                         VERİ VE HESAPLAMA                            │
-│  Ürün & Koli Stoku  ──►  Rapor Oluşturucular (Sevkiyat/Sayım/Durum)  │
-│                              │                                       │
-│            ┌─────────────────┼─────────────────┐                     │
-│            ▼                 ▼                 ▼                     │
-│   Excel / CSV Çıktısı    PDF Motoru       Canlı Önizleme / Yazdır    │
-│   (Kategori YOK,         (Yatay/Dikey     (A4 oranlı önizleme +      │
-│    barkod metin @)        A4 + ince        dinamik @page yönü)       │
-│                           özet şeridi)                               │
-└──────────────────────────────────────────────────────────────────────┘
-                               │
-                               ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│                      DUYARLI ARAYÜZ KATMANI                          │
-│  • Ana Ekran: İnce tek satırlık tıklanabilir özet şeridi             │
-│  • Dışa Aktar Penceresi: Kategori sütunsuz Excel/CSV önizleme        │
-│  • Sevkiyat / Sayım İnceleme: Kompakt şerit + kategori sütunsuz      │
-│  • Rapor Önizleme (Sevkiyat/Sayım): Yatay/Dikey seçici + ince şerit  │
-│  • Stok Durum Raporu: Yatay/Dikey seçici + ince şerit + yazdırma     │
-└──────────────────────────────────────────────────────────────────────┘
+Barkod Okutma (Kamera / Lazer / Manuel)
+                 │
+                 ▼
+      Birden fazla ürün eşleşti mi?
+         ├── Hayır ──► Doğrudan ilgili koliye uygula
+         └── Evet  ──► Kamera okumalarını geçici beklet
+                            │
+                            ▼
+              ┌───────────────────────────────┐
+              │   Ortalanmış Seçim Penceresi  │
+              │  • Sabit üst başlık & barkod  │
+              │  • Kaydırılabilir ürün listesi│
+              │    (ad, koli, stok, mevcut)   │
+              │  • Sabit Vazgeç / kapatma     │
+              └───────────────┬───────────────┘
+                              │
+                Seçim yapıldı / İptal edildi
+                              │
+                              ▼
+             Pencere kapanır, işlem uygulanır
+             ve barkod okumaya devam edilir
 ```
 
-### Etkileşimli Bileşen ve Durum Eşleşmesi
-- **Özet Şeridi (Tüm Ekranlar):** Ana ekranda `READY` ve `MISSING` sekmelerine geçiş yapan düğme işlevleri korunur; sevkiyat/sayım inceleme ve rapor ekranlarında mevcut istatistik verilerini doğrudan tek satırlık `etiket · değer` çiftleri halinde yansıtır.
-- **Excel / CSV Dışa Aktarma:** Hem sevkiyat/sayım/çıkış hem genel envanter (ürün özeti ve koli detay) dışa aktarımları kategori sütununu atlar; kolon genişlikleri (`!cols`) kalan sütun sayısına göre güncellenir; barkod sütunu yeni indeksine göre metin (`@`) olarak işaretlenir. *Dışa Aktar* canlı önizleme tablosu da kategori sütunu olmadan aynı yapıyı gösterir.
-- **Yatay / Dikey Yön Seçici:** `orientation: 'landscape' | 'portrait'` durumu rapor önizleme ve stok durum raporu araç çubuklarında yönetilir; varsayılan değer geniş tablolar için `landscape` olarak başlar, tek tıkla `portrait` moduna geçer. Değişiklik anında:
-  - Önizleme sayfasının maksimum genişliği ve iç boşlukları güncellenir.
-  - Yazdırma sırasında dinamik bir `<style>` kuralı (`@page { size: A4 landscape|portrait; margin: 6mm–8mm; }`) uygulanır ve yazdırma bittiğinde temizlenir.
-  - İndirilen PDF dosyası sayfa boyutlarını, ince tek satırlık özet şeridini, başlık sarma/kesme limitlerini ve sayfa başına düşen satır sayısını seçilen yöne göre hesaplar.
-- **Ekran Boyutlarına Göre Uyarlama:** Özet şeritleri ve rapor araç çubukları esnek `flex-wrap` / duyarlı sütun geçişleriyle `375px` telefon, `768px` tablet ve `1280px+` masaüstünde yatay taşma veya kesilme olmadan düzenlenir.
-
 ### Doğrulama Kapsamı
-- Derleme ve tip kontrolü (`compile_applet` ve `lint_applet`) ile sıfır hata teyidi.
-- Tüm Excel/CSV ve PDF dışa aktarım fonksiyonlarında `Kategori` başlığı/sütunu kalmadığının ve barkod metin biçimi indekslerinin doğru sütuna baktığının doğrulanması.
+- Çok sayıda eşleşen ürün olduğunda pencere içinde en üstten en alta kaydırma ve seçim akışı.
+- Kamera açıkken ortak barkod okutup seçim sırasında başka barkodun pencereyi bozmaması.
+- `ESC`, dışarı tıklama ve **Vazgeç** ile iptal akışları.
+- Derleme ve tip kontrolü (`compile_applet` ve `lint_applet`).
