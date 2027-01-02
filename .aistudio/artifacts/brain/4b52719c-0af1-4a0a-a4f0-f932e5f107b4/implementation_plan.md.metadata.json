@@ -1,6 +1,6 @@
 {
-  "summary":  "Uygulama genelinden tüm kategori sekmelerini, etiketlerini, filtrelerini ve form alanlarını; menüdeki Etiket Yazdır ve Excel / Rapor İndir seçeneklerini temiz bir şekilde kaldırma uygulama planı. Excel ile Yükle, oturum içi Excel İndir ve Stok Durum Raporu Yazdır/PDF İndir özellikleri korunacaktır.",
-  "updatedAt":  "2027-01-01T21:25:34.952612100Z",
+  "summary":  "Depo Sayım oturumunda sayım sonrası Geçmiş Stokla Kıyasla ekranı için iki mutabakat seçeneği (Sayılmayanları Koru ve Sayılmayanları Sıfırla), varsayılan olarak sayılan ve sayılmayan tüm ürünleri eski/şimdiki stok ve fark sütunlarıyla gösteren tablo, Sayılmayan sayısı, Sayılmayanlar filtresi, dinamik kıyas uyarısı ve tutarlı Excel/PDF çıktısı ekleyen uygulama planı.",
+  "updatedAt":  "2027-01-01T21:47:47.472686022Z",
   "requestFeedback":  true,
   "userFacing":  true
 }

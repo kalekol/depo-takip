@@ -64,6 +64,10 @@ import {
   Link2,
 } from 'lucide-react';
 
+const MAX_LOGS = 500;
+const safeQty = (q: number): number =>
+  Number.isFinite(q) ? Math.max(0, Math.floor(q)) : 0;
+
 export default function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [logs, setLogs] = useState<StockLogItem[]>([]);
@@ -253,7 +257,7 @@ export default function App() {
               }
             }
             mergedLogs.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
-            const trimmedMergedLogs = mergedLogs.slice(0, 500);
+            const trimmedMergedLogs = mergedLogs.slice(0, MAX_LOGS);
 
             productsRef.current = mergedProducts;
             logsRef.current = trimmedMergedLogs;
@@ -507,7 +511,7 @@ export default function App() {
       reason,
       source
     );
-    const nextLogs = [logItem, ...logsRef.current].slice(0, 200);
+    const nextLogs = [logItem, ...logsRef.current].slice(0, MAX_LOGS);
     persistProductsAndLogs(nextProducts, nextLogs);
 
     return { updatedProduct, logItem };
@@ -613,7 +617,7 @@ export default function App() {
       );
     }
 
-    const nextLogs = newLogs.length > 0 ? [...newLogs, ...logsRef.current].slice(0, 200) : logsRef.current;
+    const nextLogs = newLogs.length > 0 ? [...newLogs, ...logsRef.current].slice(0, MAX_LOGS) : logsRef.current;
     persistProductsAndLogs(nextProducts, nextLogs);
 
     return {
@@ -658,7 +662,7 @@ export default function App() {
       `Son Tarama Geri Alındı (${prevQty} → ${safeRestore})`,
       'MANUAL'
     );
-    const nextLogs = [logItem, ...logsRef.current].slice(0, 200);
+    const nextLogs = [logItem, ...logsRef.current].slice(0, MAX_LOGS);
     persistProductsAndLogs(nextProducts, nextLogs);
 
     return { updatedProduct, restoredQty: safeRestore };
@@ -701,7 +705,7 @@ export default function App() {
       `Barkod Bağlandı: ${cleanBarcode}`,
       'MANUAL'
     );
-    const nextLogs = [logItem, ...logsRef.current].slice(0, 200);
+    const nextLogs = [logItem, ...logsRef.current].slice(0, MAX_LOGS);
     persistProductsAndLogs(nextProducts, nextLogs);
 
     return { updatedProduct, updatedPkg };
@@ -739,7 +743,7 @@ export default function App() {
       actualChange > 0 ? 'Kart Üzerinden Hızlı Giriş (+1)' : 'Kart Üzerinden Hızlı Çıkış (-1)',
       'MANUAL'
     );
-    const nextLogs = [logItem, ...logsRef.current].slice(0, 200);
+    const nextLogs = [logItem, ...logsRef.current].slice(0, MAX_LOGS);
     persistProductsAndLogs(nextProducts, nextLogs);
   };
 
@@ -750,10 +754,10 @@ export default function App() {
     changeType: 'ADD' | 'SUBTRACT' | 'SET_EXACT',
     amount: number,
     reason: string
-  ): { updatedProduct: Product; newLogs: StockLogItem[] } => {
+  ): { updatedProduct: Product | null; newLogs: StockLogItem[] } => {
     const currentProducts = productsRef.current;
     const product = currentProducts.find((p) => p.id === productId);
-    if (!product) return { updatedProduct: currentProducts[0], newLogs: logsRef.current };
+    if (!product) return { updatedProduct: null, newLogs: [] };
 
     const safeAmount = Math.max(0, Math.floor(amount));
     const nowIso = new Date().toISOString();
@@ -801,7 +805,7 @@ export default function App() {
 
     const nextProducts = currentProducts.map((p) => (p.id === product.id ? updatedProduct : p));
     const nextLogs =
-      createdLogs.length > 0 ? [...createdLogs, ...logsRef.current].slice(0, 200) : logsRef.current;
+      createdLogs.length > 0 ? [...createdLogs, ...logsRef.current].slice(0, MAX_LOGS) : logsRef.current;
     persistProductsAndLogs(nextProducts, nextLogs);
 
     return { updatedProduct, newLogs: createdLogs };
@@ -826,7 +830,7 @@ export default function App() {
     } else {
       const newProd: Product = {
         ...productData,
-        id: 'prod-' + Date.now(),
+        id: `prod-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
         updatedAt: nowIso,
       };
       persistProducts([newProd, ...currentProducts]);
@@ -855,7 +859,7 @@ export default function App() {
     });
 
     const nextProducts = productsRef.current.filter((p) => !idSet.has(p.id));
-    const nextLogs = [...newLogs, ...logsRef.current].slice(0, 200);
+    const nextLogs = [...newLogs, ...logsRef.current].slice(0, MAX_LOGS);
 
     if (selectedProduct && idSet.has(selectedProduct.id)) {
       setSelectedProduct(null);
@@ -919,7 +923,7 @@ export default function App() {
     const nextProducts = productsRef.current.map((p) =>
       p.id === productId ? updatedProduct : p
     );
-    const nextLogs = [...deletionLogs, ...logsRef.current].slice(0, 200);
+    const nextLogs = [...deletionLogs, ...logsRef.current].slice(0, MAX_LOGS);
 
     if (selectedProduct?.id === productId) {
       setSelectedProduct(updatedProduct);
@@ -966,10 +970,36 @@ export default function App() {
 
       const nextPackages = prod.packages.map((pkg) => {
         const entry = draft.entries[makeEntryKey(prod.id, pkg.koliId)];
-        if (!entry) return pkg;
+        if (!entry) {
+          if (
+            mode === 'COUNT' &&
+            draft.countReconcileMode === 'ZERO_UNCOUNTED' &&
+            safeQty(pkg.quantity) > 0
+          ) {
+            const oldQty = safeQty(pkg.quantity);
+            prodChanged = true;
+            const updatedPkg: PackageItem = { ...pkg, quantity: 0 };
+            updatedPackageMap.set(makeEntryKey(prod.id, pkg.koliId), updatedPkg);
+            const baseReason = `Depo Sayım · Sayılmadı → 0 (${oldQty} → 0, Fark: ${formatSigned(-oldQty)})`;
+            newLogs.push(
+              createLogItem(
+                prod,
+                updatedPkg,
+                'SET_ADJUST',
+                -oldQty,
+                oldQty,
+                0,
+                trimmedNote ? `${baseReason} · ${trimmedNote}` : baseReason,
+                'MANUAL'
+              )
+            );
+            return updatedPkg;
+          }
+          return pkg;
+        }
 
-        const oldQty = pkg.quantity;
-        const enteredQty = Math.max(0, Math.floor(entry.qty));
+        const oldQty = safeQty(pkg.quantity);
+        const enteredQty = safeQty(entry.qty);
         const source: 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL' = 'MANUAL';
 
         if (mode === 'SHIPMENT') {
@@ -1026,7 +1056,7 @@ export default function App() {
           return updatedPkg;
         }
 
-        // COUNT mode: replace stock with counted quantity; uncounted stay untouched
+        // COUNT mode: replace stock with counted quantity
         const diff = enteredQty - oldQty;
         if (diff === 0) return pkg;
 
@@ -1060,7 +1090,7 @@ export default function App() {
     });
 
     if (newLogs.length > 0) {
-      const nextLogs = [...newLogs.reverse(), ...logsRef.current].slice(0, 500);
+      const nextLogs = [...newLogs.reverse(), ...logsRef.current].slice(0, MAX_LOGS);
       persistProductsAndLogs(nextProducts, nextLogs);
 
       if (selectedProduct && updatedProductMap.has(selectedProduct.id)) {
@@ -1119,7 +1149,7 @@ export default function App() {
 
             if (existingPkgIdx !== -1) {
               const oldPkg = mergedPackages[existingPkgIdx];
-              const oldQty = Math.max(0, oldPkg.quantity);
+              const oldQty = safeQty(oldPkg.quantity);
               const newQty = newPkg.quantity;
               const updatedPkg: PackageItem = {
                 ...oldPkg,
@@ -1195,7 +1225,7 @@ export default function App() {
     });
 
     if (importLogs.length > 0) {
-      const nextLogs = [...importLogs.reverse(), ...logsRef.current].slice(0, 500);
+      const nextLogs = [...importLogs.reverse(), ...logsRef.current].slice(0, MAX_LOGS);
       persistProductsAndLogs(updatedProducts, nextLogs);
     } else {
       persistProducts(updatedProducts);
@@ -1971,6 +2001,7 @@ export default function App() {
                             <button
                               onClick={() => handleQuickCardAdjust(prod, pkg, -1)}
                               disabled={pkg.quantity <= 0}
+                              aria-label={`${pkg.name} stokunu 1 azalt`}
                               className="w-7 h-7 flex items-center justify-center rounded-lg bg-gray-100 border border-gray-200 text-gray-700 hover:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed transition"
                               title="-1 Azalt"
                             >
@@ -1978,6 +2009,7 @@ export default function App() {
                             </button>
                             <button
                               onClick={() => handleQuickCardAdjust(prod, pkg, 1)}
+                              aria-label={`${pkg.name} stokunu 1 artır`}
                               className="w-7 h-7 flex items-center justify-center rounded-lg bg-gray-100 border border-gray-200 text-gray-700 hover:bg-gray-200 transition"
                               title="+1 Ekle"
                             >

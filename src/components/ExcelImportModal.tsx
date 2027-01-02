@@ -192,6 +192,21 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
     const groupedMap = new Map<string, GroupedProduct>();
     const seed = importBatchSeed || '000000';
+    const parseImportQuantity = (val: unknown): number => {
+      if (typeof val === 'number') {
+        return Number.isFinite(val) && val > 0 ? Math.floor(val) : 0;
+      }
+      const raw = String(val ?? '').trim().replace(/\s+/g, '');
+      if (!raw) return 0;
+      let normalized = raw;
+      if (/^\d{1,3}([.,]\d{3})+$/.test(raw)) {
+        normalized = raw.replace(/[.,]/g, '');
+      } else if (raw.includes(',') && !raw.includes('.')) {
+        normalized = raw.replace(',', '.');
+      }
+      const num = Number(normalized);
+      return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+    };
 
     rawData.forEach((row, rowIndex) => {
       const pName = String(row[colProdName] || '').trim();
@@ -199,31 +214,17 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
       const rawBarcode = colBarcode ? String(row[colBarcode] || '').trim() : '';
       const rawKoliName = colKoliName ? String(row[colKoliName] || '').trim() : '';
-      const parseImportQuantity = (val: unknown): number => {
-        if (typeof val === 'number') {
-          return Number.isFinite(val) && val > 0 ? Math.floor(val) : 0;
-        }
-        const raw = String(val ?? '').trim().replace(/\s+/g, '');
-        if (!raw) return 0;
-        let normalized = raw;
-        if (/^\d{1,3}([.,]\d{3})+$/.test(raw)) {
-          normalized = raw.replace(/[.,]/g, '');
-        } else if (raw.includes(',') && !raw.includes('.')) {
-          normalized = raw.replace(',', '.');
-        }
-        const num = Number(normalized);
-        return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
-      };
       const qty = colQuantity ? parseImportQuantity(row[colQuantity]) : 0;
 
-      if (!groupedMap.has(pName)) {
-        groupedMap.set(pName, {
+      const groupKey = pName.toLowerCase();
+      if (!groupedMap.has(groupKey)) {
+        groupedMap.set(groupKey, {
           productName: pName,
           packages: [],
         });
       }
 
-      const group = groupedMap.get(pName)!;
+      const group = groupedMap.get(groupKey)!;
       const koliIdx = group.packages.length + 1;
 
       // Deterministic fallback barcode if empty (stable across re-renders)
@@ -302,6 +303,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            aria-label="Kapat"
             className="p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition"
           >
             <X className="w-5 h-5" />

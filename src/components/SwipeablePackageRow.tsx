@@ -137,6 +137,7 @@ export const SwipeablePackageRow: React.FC<SwipeablePackageRowProps> = ({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         onMouseDown={handleTouchStart}
         onMouseMove={handleTouchMove}
         onMouseUp={handleTouchEnd}
@@ -193,6 +194,7 @@ export const SwipeablePackageRow: React.FC<SwipeablePackageRowProps> = ({
               if (pkg.quantity > 0) onQuickAdjust(product, pkg, -1);
             }}
             disabled={pkg.quantity <= 0}
+            aria-label={`${pkg.name} stokunu 1 azalt`}
             className="w-8 h-8 flex items-center justify-center rounded-lg bg-gray-100 border border-gray-200 text-gray-700 hover:bg-gray-200 active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed transition min-h-[44px] min-w-[36px]"
             title="-1 Stok Düş"
           >
@@ -208,6 +210,7 @@ export const SwipeablePackageRow: React.FC<SwipeablePackageRowProps> = ({
               e.stopPropagation();
               onQuickAdjust(product, pkg, 1);
             }}
+            aria-label={`${pkg.name} stokunu 1 artır`}
             className="w-8 h-8 flex items-center justify-center rounded-lg bg-gray-100 border border-gray-200 text-gray-700 hover:bg-gray-200 active:scale-95 transition min-h-[44px] min-w-[36px]"
             title="+1 Stok Ekle"
           >

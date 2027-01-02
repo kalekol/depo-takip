@@ -92,6 +92,7 @@ interface LastScanResult {
   timestamp: string;
   source: 'BARCODE_CAMERA' | 'BARCODE_USB' | 'MANUAL';
   targetQtyUsed?: number;
+  wasUndone?: boolean;
 }
 
 interface SharedMatchItem {
@@ -385,7 +386,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
     if (success) {
       setIsFlashOn(nextState);
     } else {
-      setCameraError(
+      setScanWarning(
         'Flaş seçili kamerada desteklenmiyor. Lütfen ana arka kamerayı seçtiğinizden emin olun.'
       );
     }
@@ -394,7 +395,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
     const file = e.target.files[0];
-    setCameraError(null);
+    setScanWarning(null);
     try {
       const scannedText = await scanBarcodeFromImageFile(file);
       if (scannedText) {
@@ -402,7 +403,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
       }
     } catch (err) {
       console.error('Fotoğraftan barkod okuma hatası:', err);
-      setCameraError(
+      setScanWarning(
         'Fotoğraftaki barkod okunamadı. Barkodun net ve iyi aydınlatılmış olduğundan emin olun.'
       );
     }
@@ -526,6 +527,10 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
   const handleConfirmReassignMatch = (targetProd: Product, targetPkg: PackageItem) => {
     if (!pendingSharedChoice || !pendingSharedChoice.previousScan) return;
     const prevScan = pendingSharedChoice.previousScan;
+    if (prevScan.wasUndone) {
+      setPendingSharedChoice(null);
+      return;
+    }
 
     // Tapping the same item simply closes the picker
     if (targetProd.id === prevScan.product.id && targetPkg.koliId === prevScan.pkg.koliId) {
@@ -615,6 +620,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
         minute: '2-digit',
         second: '2-digit',
       }),
+      wasUndone: true,
     };
 
     setLastScan(reverted);
@@ -909,6 +915,8 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
                   const prod = products.find((p) => p.id === e.target.value);
                   if (prod && prod.packages.length > 0) {
                     setSelectedAssignKoliId(prod.packages[0].koliId);
+                  } else {
+                    setSelectedAssignKoliId('');
                   }
                 }}
                 className="w-full min-h-[40px] p-2 border border-gray-300 rounded-lg text-xs font-semibold"
@@ -1215,7 +1223,7 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             <div className="text-right tabular-nums">
-              <div className="flex items-baseline justify-end gap-1.5">
+              <div className="flex items-baseline justify-end gap-1.5 whitespace-nowrap">
                 {lastScan.oldQty !== lastScan.newQty && (
                   <span className="text-xs text-gray-400 line-through">{lastScan.oldQty}</span>
                 )}
@@ -1241,10 +1249,9 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
           <button
             type="button"
             onClick={() => handleQuickCardAction('IN')}
-            className="min-h-[40px] px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition flex items-center gap-1"
+            className="min-h-[40px] px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>+1</span>
+            +1
           </button>
 
           <button
@@ -1267,8 +1274,10 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
               type="button"
               onClick={() => {
                 const val = parseInt(inlineQtyInput, 10);
-                if (!isNaN(val)) {
-                  handleQuickCardAction('SET', Math.max(0, val));
+                if (!Number.isNaN(val) && val >= 0) {
+                  handleQuickCardAction('SET', val);
+                } else {
+                  setScanWarning('Geçerli bir hedef adet (0 veya üzeri) giriniz.');
                 }
               }}
               className="min-h-[30px] px-2.5 py-1 bg-purple-700 hover:bg-purple-800 text-white text-[11px] font-bold rounded-lg transition"
@@ -1301,8 +1310,8 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
         {(() => {
           const norm = normalizeBarcode(lastScan.pkg.barcode);
           const shared = norm ? sharedBarcodeMap.get(norm) : undefined;
-          const isShared = Boolean(shared && shared.productCount > 1);
-          const canUndo = Boolean(onUndoScan && lastScan.oldQty !== lastScan.newQty);
+          const isShared = Boolean(!lastScan.wasUndone && shared && shared.productCount > 1);
+          const canUndo = Boolean(onUndoScan && !lastScan.wasUndone && lastScan.oldQty !== lastScan.newQty);
           if (!isShared && !canUndo) return null;
 
           return (
@@ -1799,7 +1808,10 @@ export const QuickScanModal: React.FC<QuickScanModalProps> = ({
                     type="number"
                     min="0"
                     value={targetSetQty}
-                    onChange={(e) => setTargetSetQty(e.target.value)}
+                    onChange={(e) => {
+                      setTargetSetQty(e.target.value);
+                      setScanWarning(null);
+                    }}
                     placeholder="Hedef Adet"
                     className="w-full sm:w-32 min-h-[46px] px-3 py-2.5 rounded-xl border border-purple-400 focus:border-purple-600 focus:outline-none text-base font-mono bg-white text-gray-900 font-bold"
                   />

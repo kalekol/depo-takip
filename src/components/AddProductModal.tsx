@@ -131,7 +131,10 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
         otherSharedMap.has(normalizeBarcode(code))
       );
       if (!hasCollision) break;
-      baseCode = Math.floor(100000 + Math.random() * 900000);
+      baseCode =
+        attempt < 30
+          ? Math.floor(1000 + Math.random() * 9000)
+          : Math.floor(100000 + Math.random() * 900000);
     }
     const updated = packages.map((pkg, idx) => ({
       ...pkg,
@@ -204,6 +207,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            aria-label="Kapat"
             className="p-1.5 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition"
           >
             <X className="w-5 h-5" />
@@ -259,21 +263,21 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   kolinin adedine göre hesaplanır.
                 </p>
               </div>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={handleGenerateAllBarcodes}
-                  className="inline-flex items-center px-3 py-1.5 bg-white border border-amber-300 hover:bg-amber-50 text-amber-800 text-xs font-semibold rounded-lg shadow-sm transition space-x-1"
+                  className="inline-flex items-center px-3 py-1.5 bg-white border border-amber-300 hover:bg-amber-50 text-amber-800 text-xs font-semibold rounded-lg shadow-sm transition space-x-1 whitespace-nowrap shrink-0"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
                   <span>Yeniden Barkod Üret</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleAddPackage}
-                  className="inline-flex items-center px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg shadow-sm transition space-x-1"
+                  className="inline-flex items-center px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg shadow-sm transition space-x-1 whitespace-nowrap shrink-0"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 shrink-0" />
                   <span>Koli Ekle</span>
                 </button>
               </div>
@@ -353,6 +357,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleRemovePackage(idx)}
+                      aria-label="Koliyi kaldır"
                       className="p-2 text-gray-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition self-end md:self-center"
                       title="Koliyi Kaldır"
                     >

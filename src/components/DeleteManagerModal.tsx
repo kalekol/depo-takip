@@ -86,9 +86,23 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
       });
       return changed ? next : prev;
     });
-    if (activeProductId && !validProdIds.has(activeProductId)) {
-      setActiveProductId(null);
-      setSelectedKoliIds(new Set());
+    if (activeProductId) {
+      const currentActive = products.find((p) => p.id === activeProductId);
+      if (!currentActive) {
+        setActiveProductId(null);
+        setSelectedKoliIds(new Set());
+      } else {
+        const validKoliIds = new Set(currentActive.packages.map((pkg) => pkg.koliId));
+        setSelectedKoliIds((prev) => {
+          let changed = false;
+          const next = new Set<string>();
+          prev.forEach((id) => {
+            if (validKoliIds.has(id)) next.add(id);
+            else changed = true;
+          });
+          return changed ? next : prev;
+        });
+      }
     }
   }, [products, activeProductId]);
 
@@ -219,7 +233,8 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
     if (!pendingTarget) return null;
     if (pendingTarget.type === 'SINGLE_PRODUCT') {
       const p = pendingTarget.product;
-      const totalQty = p.packages.reduce((s, pkg) => s + pkg.quantity, 0);
+      const safeQty = (q: number) => (Number.isFinite(q) ? Math.max(0, q) : 0);
+      const totalQty = p.packages.reduce((s, pkg) => s + safeQty(pkg.quantity), 0);
       const hasShared = p.packages.some((pkg) => {
         const info = sharedBarcodeMap.get(normalizeBarcode(pkg.barcode));
         return info && info.productCount > 1;
@@ -242,8 +257,9 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
     if (pendingTarget.type === 'MULTI_PRODUCTS' || pendingTarget.type === 'ALL_PRODUCTS') {
       const list = pendingTarget.products;
       const totalKolis = list.reduce((s, p) => s + p.packages.length, 0);
+      const safeQty = (q: number) => (Number.isFinite(q) ? Math.max(0, q) : 0);
       const totalQty = list.reduce(
-        (s, p) => s + p.packages.reduce((ps, pkg) => ps + pkg.quantity, 0),
+        (s, p) => s + p.packages.reduce((ps, pkg) => ps + safeQty(pkg.quantity), 0),
         0
       );
       const hasShared = list.some((p) =>
@@ -259,7 +275,7 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
             : `${list.length} Ürünü Kalıcı Olarak Sil`,
         subtitle: `Toplam ${list.length} ürün · ${totalKolis} koli · ${totalQty} adet stok silinecek.`,
         items: list.map((p) => {
-          const qty = p.packages.reduce((s, pkg) => s + pkg.quantity, 0);
+          const qty = p.packages.reduce((s, pkg) => s + safeQty(pkg.quantity), 0);
           return {
             key: p.id,
             primary: p.name,
@@ -277,7 +293,10 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
     const chosen = product.packages
       .filter((pkg) => idSet.has(pkg.koliId))
       .sort((a, b) => a.koliIndex - b.koliIndex);
-    const totalQty = chosen.reduce((s, pkg) => s + pkg.quantity, 0);
+    const totalQty = chosen.reduce(
+      (s, pkg) => s + (Number.isFinite(pkg.quantity) ? Math.max(0, pkg.quantity) : 0),
+      0
+    );
     const hasShared = chosen.some((pkg) => {
       const info = sharedBarcodeMap.get(normalizeBarcode(pkg.barcode));
       return info && info.productCount > 1;
@@ -678,7 +697,10 @@ export const DeleteManagerModal: React.FC<DeleteManagerModalProps> = ({
               ) : (
                 filteredProducts.map((prod) => {
                   const isSelected = selectedProductIds.has(prod.id);
-                  const totalQty = prod.packages.reduce((s, pkg) => s + pkg.quantity, 0);
+                  const totalQty = prod.packages.reduce(
+                    (s, pkg) => s + (Number.isFinite(pkg.quantity) ? Math.max(0, pkg.quantity) : 0),
+                    0
+                  );
                   const sharedCount = prod.packages.filter((pkg) => {
                     const info = sharedBarcodeMap.get(normalizeBarcode(pkg.barcode));
                     return info && info.productCount > 1;

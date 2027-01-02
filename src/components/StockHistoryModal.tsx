@@ -25,10 +25,10 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
     return logs.filter((log) => {
       const matchesSearch =
         query === '' ||
-        log.productName.toLowerCase().includes(query) ||
-        log.koliName.toLowerCase().includes(query) ||
+        (log.productName || '').toLowerCase().includes(query) ||
+        (log.koliName || '').toLowerCase().includes(query) ||
         (log.koliBarcode || '').toLowerCase().includes(query) ||
-        log.reason.toLowerCase().includes(query);
+        (log.reason || '').toLowerCase().includes(query);
 
       const matchesSource = sourceFilter === 'ALL' || log.source === sourceFilter;
       return matchesSearch && matchesSource;
@@ -97,6 +97,7 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            aria-label="Kapat"
             className="p-1.5 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition"
           >
             <X className="w-5 h-5" />
@@ -168,9 +169,11 @@ export const StockHistoryModal: React.FC<StockHistoryModalProps> = ({
                   <div>
                     <div className="flex items-center space-x-2">
                       <span className="font-bold text-gray-900 text-sm">{item.productName}</span>
-                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-200">
-                        {item.koliBarcode}
-                      </span>
+                      {item.koliBarcode && (
+                        <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-200">
+                          {item.koliBarcode}
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-gray-600 font-medium mt-0.5">{item.koliName}</div>
                     <div className="text-[11px] text-gray-400 mt-1 flex items-center space-x-2">

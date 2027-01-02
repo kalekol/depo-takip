@@ -269,6 +269,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => setShowIOSModal(false)}
+              aria-label="Kapat"
               className="absolute top-4 right-4 text-gray-400 hover:text-white p-1 rounded-lg hover:bg-gray-800"
             >
               <X className="w-5 h-5" />

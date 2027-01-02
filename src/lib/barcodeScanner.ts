@@ -217,25 +217,33 @@ export async function startCameraStream(
     });
   }
 
-  // Wait for video metadata to load before playing
-  await new Promise<void>((resolve) => {
-    if (videoElement.readyState >= 1) {
-      resolve();
-    } else {
-      const onMetadata = () => {
-        videoElement.removeEventListener('loadedmetadata', onMetadata);
-        resolve();
-      };
-      videoElement.addEventListener('loadedmetadata', onMetadata);
-      setTimeout(resolve, 500);
-    }
-  });
-
+  // Wait for video metadata to load and start playback; release stream if either fails
   try {
-    await videoElement.play();
-  } catch (playErr) {
-    await new Promise((r) => setTimeout(r, 150));
-    await videoElement.play();
+    await new Promise<void>((resolve) => {
+      if (videoElement.readyState >= 1) {
+        resolve();
+      } else {
+        const onMetadata = () => {
+          videoElement.removeEventListener('loadedmetadata', onMetadata);
+          resolve();
+        };
+        videoElement.addEventListener('loadedmetadata', onMetadata);
+        setTimeout(resolve, 500);
+      }
+    });
+
+    try {
+      await videoElement.play();
+    } catch {
+      await new Promise((r) => setTimeout(r, 150));
+      await videoElement.play();
+    }
+  } catch (err) {
+    stream.getTracks().forEach((track) => {
+      try { track.stop(); } catch { /* ignore */ }
+    });
+    videoElement.srcObject = null;
+    throw err;
   }
 
   let isScanning = true;

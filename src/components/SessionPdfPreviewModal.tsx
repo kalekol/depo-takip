@@ -50,6 +50,9 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
   const hasOutboundWarning =
     isOutbound &&
     (report.stats.incompleteProductCount > 0 || report.stats.clampedBoxCount > 0);
+  const isZeroUncounted =
+    report.mode === 'COUNT' && report.countReconcileMode === 'ZERO_UNCOUNTED';
+  const hasCountZeroWarning = isZeroUncounted && report.stats.zeroedBoxCount > 0;
 
   return (
     <div
@@ -181,7 +184,9 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                     ? 'Onay sonrasında gelen adetler mevcut stoka eklenecektir.'
                     : isOutbound
                     ? 'Onay sonrasında listelenen adetler stoktan düşülecektir; stoku yetersiz koliler 0 olarak güncellenir.'
-                    : 'Onay sonrasında sayılan kolilerin stoku yeni sayım değerine güncellenecektir; sayılmayanlar değişmez.'}
+                    : isZeroUncounted
+                    ? 'Tam sayım modu: Sayılan koliler güncellenir, sayılmayan tüm eski stoklar 0 yapılır.'
+                    : 'Onay sonrasında sayılan kolilerin stoku yeni sayım değerine güncellenecektir; sayılmayanlar korunur.'}
                 </p>
               </div>
 
@@ -222,37 +227,55 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
               </div>
             )}
 
-            <section className="bg-slate-50 border border-slate-300 rounded-md overflow-hidden">
+            {hasCountZeroWarning && (
+              <div className="bg-rose-50 border border-rose-300 rounded-lg px-4 py-2.5 text-xs sm:text-sm text-rose-950 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>
+                  <strong>Kıyas Uyarısı:</strong> Sayılmayan{' '}
+                  <strong>{report.stats.zeroedBoxCount}</strong> kolideki toplam{' '}
+                  <strong className="font-mono tabular-nums">
+                    {report.stats.uncountedStockUnits}
+                  </strong>{' '}
+                  adet eski stok <strong>0</strong> olarak güncellenecektir.
+                </span>
+              </div>
+            )}
+
+            <section className="bg-slate-200 border border-slate-300 rounded-md overflow-hidden">
               <div
-                className={`grid divide-y sm:divide-y-0 divide-x divide-slate-200 ${
+                className={`grid gap-px ${
                   isShipment
                     ? 'grid-cols-2 sm:grid-cols-4'
+                    : isOutbound
+                    ? orientation === 'portrait'
+                      ? 'grid-cols-2 sm:grid-cols-3'
+                      : 'grid-cols-2 lg:grid-cols-5'
                     : orientation === 'portrait'
                     ? 'grid-cols-2 sm:grid-cols-3'
-                    : 'grid-cols-2 lg:grid-cols-5'
+                    : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
                 }`}
               >
                 {isShipment ? (
                   <>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Etkilenen Ürün</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
                         {report.stats.affectedProductCount}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Etkilenen Koli</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
                         {report.stats.affectedPackageCount}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Toplam Gelen</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-emerald-700">
                         +{report.stats.totalIncomingUnits}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Görünüm</span>
                       <span className="text-xs font-bold text-slate-900 whitespace-nowrap">
                         {isProductView ? 'Ürün Bazlı' : 'Koli Bazlı'}
@@ -261,31 +284,31 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                   </>
                 ) : isOutbound ? (
                   <>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Çıkacak Ürün</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
                         {report.stats.affectedProductCount}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Çıkacak Koli</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
                         {report.stats.affectedPackageCount}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2 bg-rose-50/70">
+                    <div className="bg-rose-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-rose-900 truncate">Fiili Düşüş</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-rose-700">
                         −{report.stats.totalOutgoingUnits}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2 bg-orange-50/60">
+                    <div className="bg-orange-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-orange-900 truncate">Eksik / Dengesiz</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-orange-700">
                         {report.stats.incompleteProductCount}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2 bg-amber-50/60 col-span-2 sm:col-span-1">
+                    <div className="bg-amber-50 px-3 py-2 flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
                       <span className="text-xs text-amber-900 truncate">0&apos;a İnecek</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-amber-800">
                         {report.stats.clampedBoxCount}
@@ -294,31 +317,51 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                   </>
                 ) : (
                   <>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
-                      <span className="text-xs text-slate-600 truncate">Sayılan Koli</span>
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 truncate">Sayılan</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                        {report.stats.affectedPackageCount}
+                        {report.stats.countedBoxCount}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div
+                      className={`px-3 py-2 flex items-center justify-between gap-2 ${
+                        report.stats.zeroedBoxCount > 0 ? 'bg-rose-50' : 'bg-slate-50'
+                      }`}
+                    >
+                      <span
+                        className={`text-xs truncate ${
+                          report.stats.zeroedBoxCount > 0 ? 'text-rose-900' : 'text-slate-600'
+                        }`}
+                      >
+                        Sayılmayan
+                      </span>
+                      <span
+                        className={`text-sm font-bold font-mono tabular-nums ${
+                          report.stats.zeroedBoxCount > 0 ? 'text-rose-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {report.stats.uncountedBoxCount}
+                      </span>
+                    </div>
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Fazla (+)</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-emerald-700">
                         {report.stats.surplusBoxCount}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Eksik (−)</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-rose-700">
                         {report.stats.shortageBoxCount}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Eşit (0)</span>
                       <span className="text-sm font-bold font-mono tabular-nums text-slate-700">
                         {report.stats.equalBoxCount}
                       </span>
                     </div>
-                    <div className="px-3 py-2 flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
+                    <div className="bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-xs text-slate-600 truncate">Net Fark</span>
                       <span
                         className={`text-sm font-bold font-mono tabular-nums ${
@@ -361,7 +404,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                           ? 'Gelen (+)'
                           : isOutbound
                           ? 'Düşülen (−)'
-                          : 'Yeni Sayım'}
+                          : 'Yeni Stok'}
                       </th>
                       <th className="text-right font-semibold px-3 py-2.5">
                         {isShipment
@@ -380,7 +423,10 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                   <tbody className="divide-y divide-slate-200">
                     {report.productRows.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="text-center py-8 text-slate-500">
+                        <td
+                          colSpan={isShipment ? 7 : 8}
+                          className="text-center py-8 text-slate-500"
+                        >
                           Seçilen filtreye uygun kayıt bulunamadı.
                         </td>
                       </tr>
@@ -388,8 +434,16 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                       report.productRows.map((row, idx) => (
                         <tr
                           key={row.productId}
-                          className={`${idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'} ${
-                            row.countedKoliCount === 0 ? 'text-slate-400' : 'text-slate-800'
+                          className={`${
+                            report.mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                              ? 'bg-rose-50/40 text-slate-900'
+                              : idx % 2 === 1
+                              ? 'bg-slate-50'
+                              : 'bg-white'
+                          } ${
+                            row.countedKoliCount === 0 && row.diffTotal === 0
+                              ? 'text-slate-500'
+                              : 'text-slate-800'
                           }`}
                         >
                           <td className="px-3 py-2 font-semibold text-slate-900">
@@ -417,6 +471,8 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                                 ? 'font-bold text-emerald-700'
                                 : isOutbound && (row.totalActualOut ?? 0) > 0
                                 ? 'font-bold text-rose-700'
+                                : report.mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                ? 'font-bold text-rose-700'
                                 : ''
                             }`}
                           >
@@ -428,28 +484,24 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                               ? (row.totalActualOut ?? 0) > 0
                                 ? `−${row.totalActualOut}`
                                 : '0'
-                              : row.countedKoliCount > 0
-                              ? row.newTotal
-                              : '-'}
+                              : row.newTotal}
                           </td>
                           <td
                             className={`px-3 py-2 text-right font-mono tabular-nums font-bold ${
                               report.mode === 'COUNT'
-                                ? row.countedKoliCount === 0
-                                  ? 'text-slate-400'
-                                  : row.diffTotal > 0
+                                ? row.diffTotal > 0
                                   ? 'text-emerald-700'
                                   : row.diffTotal < 0
                                   ? 'text-rose-700'
+                                  : row.countedKoliCount === 0
+                                  ? 'text-slate-400'
                                   : 'text-slate-600'
                                 : 'text-slate-900'
                             }`}
                           >
                             {isShipment || isOutbound
                               ? row.newTotal
-                              : row.countedKoliCount > 0
-                              ? formatSigned(row.diffTotal)
-                              : '-'}
+                              : formatSigned(row.diffTotal)}
                           </td>
                           <td className="px-3 py-2 text-center font-mono tabular-nums whitespace-nowrap">
                             {row.oldCompleteSets} → {row.newCompleteSets}
@@ -457,16 +509,16 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                           {report.mode === 'COUNT' && (
                             <td
                               className={`px-3 py-2 text-right font-mono tabular-nums font-semibold ${
-                                row.countedKoliCount === 0
-                                  ? 'text-slate-400'
-                                  : row.setDiff > 0
+                                row.setDiff > 0
                                   ? 'text-emerald-700'
                                   : row.setDiff < 0
                                   ? 'text-rose-700'
+                                  : row.countedKoliCount === 0
+                                  ? 'text-slate-400'
                                   : 'text-slate-600'
                               }`}
                             >
-                              {row.countedKoliCount > 0 ? formatSigned(row.setDiff) : '-'}
+                              {formatSigned(row.setDiff)}
                             </td>
                           )}
                           <td
@@ -476,6 +528,8 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                                 row.statusText === 'Dengesiz Adet' ||
                                 row.statusText === "0'a İnecek")
                                 ? 'text-orange-700 font-semibold'
+                                : report.mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                ? 'text-rose-700 font-semibold'
                                 : ''
                             }`}
                           >
@@ -497,7 +551,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                         <th className="text-center font-semibold px-3 py-2.5">Tip</th>
                       )}
                       <th className="text-right font-semibold px-3 py-2.5">
-                        {isShipment || isOutbound ? 'Mevcut' : 'Eski'}
+                        {isShipment || isOutbound ? 'Mevcut' : 'Eski Stok'}
                       </th>
                       {isOutbound && (
                         <th className="text-right font-semibold px-3 py-2.5">İstenen</th>
@@ -507,7 +561,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                           ? 'Gelen (+)'
                           : isOutbound
                           ? 'Düşülen (−)'
-                          : 'Yeni Sayım'}
+                          : 'Yeni Stok'}
                       </th>
                       <th className="text-right font-semibold px-3 py-2.5">
                         {isShipment
@@ -522,7 +576,7 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                   <tbody className="divide-y divide-slate-200">
                     {report.packageRows.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="text-center py-8 text-slate-500">
+                        <td colSpan={8} className="text-center py-8 text-slate-500">
                           Seçilen filtreye uygun koli bulunamadı.
                         </td>
                       </tr>
@@ -530,9 +584,13 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                       report.packageRows.map((row, idx) => (
                         <tr
                           key={`${row.productId}::${row.koliId}`}
-                          className={`${idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'} ${
-                            !row.isCounted ? 'text-slate-400' : 'text-slate-800'
-                          }`}
+                          className={`${
+                            report.mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                              ? 'bg-rose-50/40 text-slate-900'
+                              : idx % 2 === 1
+                              ? 'bg-slate-50'
+                              : 'bg-white'
+                          } ${!row.isCounted && row.diff === 0 ? 'text-slate-500' : 'text-slate-800'}`}
                         >
                           <td className="px-3 py-2 font-semibold text-slate-900">
                             {row.productName}
@@ -564,6 +622,8 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                                 ? row.willClampToZero
                                   ? 'font-bold text-orange-700'
                                   : 'font-bold text-rose-700'
+                                : report.mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                ? 'font-bold text-rose-700'
                                 : ''
                             }`}
                           >
@@ -577,33 +637,29 @@ export const SessionPdfPreviewModal: React.FC<SessionPdfPreviewModalProps> = ({
                                   ? `−${row.actualChange}`
                                   : '0'
                                 : '-'
-                              : row.isCounted
-                              ? row.enteredQty ?? 0
-                              : '-'}
+                              : row.newQty}
                           </td>
                           <td
                             className={`px-3 py-2 text-right font-mono tabular-nums font-bold ${
                               report.mode === 'COUNT'
-                                ? !row.isCounted
-                                  ? 'text-slate-400'
-                                  : row.diff > 0
+                                ? row.diff > 0
                                   ? 'text-emerald-700'
                                   : row.diff < 0
                                   ? 'text-rose-700'
+                                  : !row.isCounted
+                                  ? 'text-slate-400'
                                   : 'text-slate-600'
                                 : 'text-slate-900'
                             }`}
                           >
-                            {isShipment || isOutbound
-                              ? row.newQty
-                              : row.isCounted
-                              ? formatSigned(row.diff)
-                              : '-'}
+                            {isShipment || isOutbound ? row.newQty : formatSigned(row.diff)}
                           </td>
                           <td
                             className={`px-3 py-2 text-center whitespace-nowrap font-medium ${
                               isOutbound && (row.willClampToZero || row.statusText === 'Eksik Koli')
                                 ? 'text-orange-700 font-semibold'
+                                : report.mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                ? 'text-rose-700 font-semibold'
                                 : ''
                             }`}
                           >

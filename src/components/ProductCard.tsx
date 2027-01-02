@@ -40,7 +40,11 @@ export const ProductCard = React.memo<ProductCardProps>(({
 }) => {
   const setStatus = precomputedStatus ?? calculateCompleteSet(product);
   const totalBoxes =
-    precomputedTotalBoxes ?? product.packages.reduce((sum, p) => sum + p.quantity, 0);
+    precomputedTotalBoxes ??
+    product.packages.reduce(
+      (sum, p) => sum + (Number.isFinite(p.quantity) ? Math.max(0, p.quantity) : 0),
+      0
+    );
   const hasMissingPackages =
     setStatus.maxPackageQty > 0 && setStatus.missingPackagesToReachMax.length > 0;
   const isOutOfStockAllZero = setStatus.maxPackageQty === 0;
@@ -63,6 +67,7 @@ export const ProductCard = React.memo<ProductCardProps>(({
           <div className="flex items-center space-x-1">
             <button
               onClick={() => onEdit(product)}
+              aria-label="Ürün ve kolileri düzenle"
               className="p-1.5 text-gray-400 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition"
               title="Ürün & Kolileri Düzenle"
             >
@@ -125,6 +130,7 @@ export const ProductCard = React.memo<ProductCardProps>(({
             <div className="flex items-center space-x-1 flex-shrink-0">
               <button
                 onClick={() => onEdit(product)}
+                aria-label="Ürün ve kolileri düzenle"
                 className="p-1.5 text-gray-400 hover:text-gray-800 hover:bg-gray-100 rounded-lg transition"
                 title="Ürünü Düzenle"
               >
@@ -207,6 +213,7 @@ export const ProductCard = React.memo<ProductCardProps>(({
         <div className="flex items-center space-x-1 flex-shrink-0">
           <button
             onClick={() => onEdit(product)}
+            aria-label="Ürün ve kolileri düzenle"
             className="p-1.5 text-gray-400 hover:text-gray-800 hover:bg-gray-100 rounded-lg transition"
             title="Ürün & Kolileri Düzenle"
           >
@@ -216,31 +223,31 @@ export const ProductCard = React.memo<ProductCardProps>(({
       </div>
 
       {/* Hazır Takım ile Toplam Koli Özet Satırı */}
-      <div className="px-5 py-3 bg-gray-50/70 border-b border-gray-100 flex items-center justify-between text-xs">
-        <div className="flex items-center space-x-2">
+      <div className="px-5 py-3 bg-gray-50/70 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
           {setStatus.completeSets === 0 ? (
-            <span className="inline-flex items-center space-x-1 font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-              <AlertTriangle className="w-3.5 h-3.5" />
+            <span className="inline-flex items-center space-x-1 font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200 whitespace-nowrap shrink-0">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               <span>0 Takım</span>
             </span>
           ) : hasMissingPackages ? (
-            <span className="inline-flex items-center space-x-1 font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-              <AlertTriangle className="w-3.5 h-3.5" />
+            <span className="inline-flex items-center space-x-1 font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 whitespace-nowrap shrink-0">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               <span>{setStatus.completeSets} Takım (Eksik Koli Var)</span>
             </span>
           ) : (
-            <span className="inline-flex items-center space-x-1 font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-              <CheckCircle2 className="w-3.5 h-3.5" />
+            <span className="inline-flex items-center space-x-1 font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 whitespace-nowrap shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
               <span>{setStatus.completeSets} Tam Takım Hazır</span>
             </span>
           )}
           <span className="text-gray-400">•</span>
-          <span className="text-gray-600 font-medium">Toplam {totalBoxes} Koli</span>
+          <span className="text-gray-600 font-medium whitespace-nowrap shrink-0">Toplam {totalBoxes} Koli</span>
         </div>
 
         <button
           onClick={() => onOpenAdjust(product)}
-          className="text-xs font-semibold text-gray-700 hover:text-gray-900 bg-white hover:bg-gray-100 px-2.5 py-1 rounded-lg border border-gray-200 transition"
+          className="text-xs font-semibold text-gray-700 hover:text-gray-900 bg-white hover:bg-gray-100 px-2.5 py-1 rounded-lg border border-gray-200 transition whitespace-nowrap shrink-0"
         >
           Set Düzenle
         </button>
@@ -265,13 +272,13 @@ export const ProductCard = React.memo<ProductCardProps>(({
           </div>
         )}
 
-        <div className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1 px-1 flex items-center justify-between">
+        <div className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1 px-1 flex items-center justify-between gap-2">
           <span>
             {isFilteredToMatched
               ? `EŞLEŞEN KOLİ (${visiblePackages.length}/${product.packages.length})`
               : `KOLİ STOKLARI (${product.packages.length} Koli)`}
           </span>
-          <span className="text-[10px] text-gray-400 font-normal">👈 Sağa: +1 | Sola: -1 👉</span>
+          <span className="text-[10px] text-gray-400 font-normal whitespace-nowrap shrink-0">Sağa: +1 · Sola: -1</span>
         </div>
 
         {visiblePackages.map((pkg) => {

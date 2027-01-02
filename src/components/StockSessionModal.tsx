@@ -4,6 +4,7 @@ import { buildSharedBarcodeMap, normalizeBarcode } from '../lib/setCalculator';
 import {
   SessionMode,
   SessionViewMode,
+  CountReconcileMode,
   SessionCountFilter,
   SessionDraft,
   SessionReportData,
@@ -102,7 +103,9 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
   const [searchLimit, setSearchLimit] = useState(SEARCH_RESULT_STEP);
 
   // Review filters
-  const [reviewFilter, setReviewFilter] = useState<SessionCountFilter>('COUNTED_ONLY');
+  const [reviewFilter, setReviewFilter] = useState<SessionCountFilter>(
+    mode === 'COUNT' ? 'ALL_ITEMS' : 'COUNTED_ONLY'
+  );
 
   // Compact mobile camera (callback decoupled from lifecycle so stream never restarts)
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -206,10 +209,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
     }
     initializedForRef.current = mode;
 
+    stepRef.current = 'ENTRY';
     setStep('ENTRY');
     setSearchTerm('');
     setSearchLimit(SEARCH_RESULT_STEP);
-    setReviewFilter('COUNTED_ONLY');
+    setReviewFilter(mode === 'COUNT' ? 'ALL_ITEMS' : 'COUNTED_ONLY');
     setConfirmClearDraft(false);
     setConfirmChecked(false);
     setPendingSharedPick(null);
@@ -259,7 +263,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
       for (const pkg of product.packages) {
         const key = makeEntryKey(product.id, pkg.koliId);
         pLookup.set(key, { product, pkg });
-        qLookup.set(key, pkg.quantity);
+        qLookup.set(key, Number.isFinite(pkg.quantity) ? Math.max(0, Math.floor(pkg.quantity)) : 0);
 
         const norm = normalizeBarcode(pkg.barcode);
         if (!norm) continue;
@@ -275,27 +279,29 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
   const updateDraftEntry = useCallback(
     (product: Product, pkg: PackageItem, nextQty: number | null) => {
       const key = makeEntryKey(product.id, pkg.koliId);
-      setDraft((prev) => {
-        const nextEntries = { ...prev.entries };
-        if (nextQty === null || (isDeltaMode && nextQty <= 0)) {
-          delete nextEntries[key];
-        } else {
-          const safeQty = Math.max(0, Math.floor(nextQty));
-          const existing = nextEntries[key];
-          nextEntries[key] = {
-            productId: product.id,
-            koliId: pkg.koliId,
-            qty: safeQty,
-            snapshotOldQty: existing ? existing.snapshotOldQty : pkg.quantity,
-            updatedAt: new Date().toISOString(),
-          };
-        }
-        return {
-          ...prev,
-          entries: nextEntries,
+      const prev = draftRef.current;
+      const nextEntries = { ...prev.entries };
+      const safeLiveQty = Number.isFinite(pkg.quantity) ? Math.max(0, Math.floor(pkg.quantity)) : 0;
+      if (nextQty === null || (isDeltaMode && nextQty <= 0)) {
+        delete nextEntries[key];
+      } else {
+        const safeQty = Math.max(0, Math.floor(nextQty));
+        const existing = nextEntries[key];
+        nextEntries[key] = {
+          productId: product.id,
+          koliId: pkg.koliId,
+          qty: safeQty,
+          snapshotOldQty: existing ? existing.snapshotOldQty : safeLiveQty,
           updatedAt: new Date().toISOString(),
         };
-      });
+      }
+      const nextDraft: SessionDraft = {
+        ...prev,
+        entries: nextEntries,
+        updatedAt: new Date().toISOString(),
+      };
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
       setLastTouchedKey(key);
     },
     [isDeltaMode]
@@ -304,43 +310,45 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
   const applyScannedMatch = useCallback(
     (match: PackageRef) => {
       const key = makeEntryKey(match.product.id, match.pkg.koliId);
-      const prevQty = draftRef.current.entries[key]?.qty ?? 0;
-      const nextDisplayQty = prevQty + 1;
+      const prev = draftRef.current;
+      const existing = prev.entries[key];
+      const safeLiveQty = Number.isFinite(match.pkg.quantity)
+        ? Math.max(0, Math.floor(match.pkg.quantity))
+        : 0;
+      const nextQty = existing ? Math.max(0, Math.floor(existing.qty)) + 1 : 1;
 
-      setDraft((prev) => {
-        const existing = prev.entries[key];
-        const nextQty = existing ? existing.qty + 1 : 1;
-        return {
-          ...prev,
-          entries: {
-            ...prev.entries,
-            [key]: {
-              productId: match.product.id,
-              koliId: match.pkg.koliId,
-              qty: nextQty,
-              snapshotOldQty: existing ? existing.snapshotOldQty : match.pkg.quantity,
-              updatedAt: new Date().toISOString(),
-            },
+      const nextDraft: SessionDraft = {
+        ...prev,
+        entries: {
+          ...prev.entries,
+          [key]: {
+            productId: match.product.id,
+            koliId: match.pkg.koliId,
+            qty: nextQty,
+            snapshotOldQty: existing ? existing.snapshotOldQty : safeLiveQty,
+            updatedAt: new Date().toISOString(),
           },
-          updatedAt: new Date().toISOString(),
-        };
-      });
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
 
       soundEffects.playSuccessBeep();
       setLastTouchedKey(key);
-      if (isOutbound && nextDisplayQty > match.pkg.quantity) {
+      if (isOutbound && nextQty > safeLiveQty) {
         setFeedback({
           type: 'warning',
-          text: `${match.product.name} · Koli ${match.pkg.koliIndex} (−${nextDisplayQty} istendi, mevcut: ${match.pkg.quantity} → 0'a inecek)`,
+          text: `${match.product.name} · Koli ${match.pkg.koliIndex} (−${nextQty} istendi, mevcut: ${safeLiveQty} → 0'a inecek)`,
         });
       } else {
         setFeedback({
           type: 'success',
           text: isShipment
-            ? `${match.product.name} · Koli ${match.pkg.koliIndex} (+1 → ${nextDisplayQty})`
+            ? `${match.product.name} · Koli ${match.pkg.koliIndex} (+1 → ${nextQty})`
             : isOutbound
-            ? `${match.product.name} · Koli ${match.pkg.koliIndex} (−1 → Çıkış: ${nextDisplayQty}, Kalan: ${Math.max(0, match.pkg.quantity - nextDisplayQty)})`
-            : `${match.product.name} · Koli ${match.pkg.koliIndex} (Sayım: ${nextDisplayQty} / Eski: ${match.pkg.quantity})`,
+            ? `${match.product.name} · Koli ${match.pkg.koliIndex} (−1 → Çıkış: ${nextQty}, Kalan: ${Math.max(0, safeLiveQty - nextQty)})`
+            : `${match.product.name} · Koli ${match.pkg.koliIndex} (Sayım: ${nextQty} / Eski: ${safeLiveQty})`,
         });
       }
     },
@@ -585,10 +593,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
   };
 
   const handleCommit = () => {
-    if (!confirmChecked || entrySummary.affectedPackageCount === 0) return;
+    if (!confirmChecked) return;
     try {
       setActionError(null);
       const snapshot = buildSessionReportData(products, draft, reviewFilter);
+      if (snapshot.stats.affectedPackageCount === 0) return;
       onCommitSession(mode, draft, snapshot);
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
@@ -597,6 +606,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
       clearSessionDraft(mode);
       onDraftStatusChange?.();
       setCommittedReport(snapshot);
+      stepRef.current = 'DONE';
       setStep('DONE');
     } catch (e) {
       setActionError(
@@ -611,6 +621,15 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
       viewMode,
       updatedAt: new Date().toISOString(),
     }));
+  };
+
+  const setCountReconcileMode = (countReconcileMode: CountReconcileMode) => {
+    setDraft((prev) => ({
+      ...prev,
+      countReconcileMode,
+      updatedAt: new Date().toISOString(),
+    }));
+    setConfirmChecked(false);
   };
 
   if (!isOpen) return null;
@@ -880,6 +899,8 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     : step === 'REVIEW'
                     ? isOutbound
                       ? 'Son kontrol, eksik koli denetimi ve çıkış onayı'
+                      : mode === 'COUNT'
+                      ? 'Geçmiş stokla kıyasla, raporla ve onayla'
                       : 'İnceleme, rapor ve onay'
                     : 'Tamamlandı'}
                 </p>
@@ -1351,7 +1372,11 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
 
                 <button
                   type="button"
-                  disabled={entrySummary.affectedPackageCount === 0}
+                  disabled={
+                    mode === 'COUNT'
+                      ? products.length === 0
+                      : entrySummary.affectedPackageCount === 0
+                  }
                   onClick={() => {
                     stopCamera();
                     setIsCameraOpen(false);
@@ -1361,7 +1386,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                   }}
                   className={`min-h-[44px] px-4 sm:px-5 rounded-xl text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 ${accentBg} ${accentHover}`}
                 >
-                  <span>Gözden Geçir</span>
+                  <span>{mode === 'COUNT' ? 'Geçmiş Stokla Kıyasla' : 'Gözden Geçir'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </footer>
@@ -1478,10 +1503,164 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                 </div>
               )}
 
+              {mode === 'COUNT' && (() => {
+                const activeReconcileMode: CountReconcileMode =
+                  reviewReportData.countReconcileMode === 'ZERO_UNCOUNTED'
+                    ? 'ZERO_UNCOUNTED'
+                    : 'KEEP_UNCOUNTED';
+                const isZeroMode = activeReconcileMode === 'ZERO_UNCOUNTED';
+
+                return (
+                  <div className="space-y-3">
+                    <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
+                      <div className="text-xs font-bold text-slate-900">
+                        Sayım Sonucu Nasıl İşlensin?
+                      </div>
+                      <div
+                        className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                        role="radiogroup"
+                        aria-label="Sayılmayan stok işlemi"
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={!isZeroMode}
+                          onClick={() => setCountReconcileMode('KEEP_UNCOUNTED')}
+                          className={`min-h-[44px] text-left rounded-lg border px-3.5 py-2.5 flex items-start gap-2.5 transition cursor-pointer ${
+                            !isZeroMode
+                              ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                              : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70'
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                              !isZeroMode ? 'border-blue-600' : 'border-slate-400'
+                            }`}
+                          >
+                            {!isZeroMode && <span className="w-2 h-2 rounded-full bg-blue-600" />}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-xs font-bold text-slate-900">
+                              Sayılmayanları Koru
+                            </span>
+                            <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
+                              Yalnızca sayılan koliler güncellenir, diğer eski stoklar korunur.
+                            </span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={isZeroMode}
+                          onClick={() => setCountReconcileMode('ZERO_UNCOUNTED')}
+                          className={`min-h-[44px] text-left rounded-lg border px-3.5 py-2.5 flex items-start gap-2.5 transition cursor-pointer ${
+                            isZeroMode
+                              ? 'border-rose-600 bg-rose-50/70 ring-1 ring-rose-600'
+                              : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70'
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                              isZeroMode ? 'border-rose-600' : 'border-slate-400'
+                            }`}
+                          >
+                            {isZeroMode && <span className="w-2 h-2 rounded-full bg-rose-600" />}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-xs font-bold text-slate-900">
+                              Tam Sayım: Sayılmayanları Sıfırla (0 Yap)
+                            </span>
+                            <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
+                              Sayılanlar güncellenir; sayılmayan tüm kolilerin stoku 0 yapılır.
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`border rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                        isZeroMode && reviewReportData.stats.uncountedWithStockCount > 0
+                          ? 'bg-rose-50 border-rose-300 text-rose-950'
+                          : 'bg-amber-50 border-amber-200 text-amber-950'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
+                        <AlertTriangle
+                          className={`w-4 h-4 shrink-0 mt-0.5 ${
+                            isZeroMode && reviewReportData.stats.uncountedWithStockCount > 0
+                              ? 'text-rose-600'
+                              : 'text-amber-600'
+                          }`}
+                        />
+                        <span>
+                          <strong>Kıyas Uyarısı:</strong>{' '}
+                          {isZeroMode ? (
+                            reviewReportData.stats.uncountedWithStockCount > 0 ? (
+                              <>
+                                Sayılmayan <strong>{reviewReportData.stats.uncountedBoxCount}</strong>{' '}
+                                koliden eski stoku bulunan{' '}
+                                <strong>{reviewReportData.stats.uncountedWithStockCount}</strong> koli
+                                (toplam{' '}
+                                <strong className="font-mono tabular-nums">
+                                  {reviewReportData.stats.uncountedStockUnits}
+                                </strong>{' '}
+                                adet) onay sonrası <strong>0</strong> olarak güncellenecektir.
+                              </>
+                            ) : (
+                              <>
+                                Sayılmayan kolilerde eski stok bulunmuyor. Yalnızca sayılan koliler
+                                güncellenecektir.
+                              </>
+                            )
+                          ) : reviewReportData.stats.uncountedBoxCount > 0 ? (
+                            <>
+                              Depodaki <strong>{reviewReportData.stats.uncountedBoxCount}</strong>{' '}
+                              koli bu oturumda sayılmadı
+                              {reviewReportData.stats.uncountedWithStockCount > 0 && (
+                                <>
+                                  {' '}
+                                  (<strong>{reviewReportData.stats.uncountedWithStockCount}</strong>{' '}
+                                  kolide toplam{' '}
+                                  <strong className="font-mono tabular-nums">
+                                    {reviewReportData.stats.uncountedStockUnits}
+                                  </strong>{' '}
+                                  adet eski stok var)
+                                </>
+                              )}
+                              . Mevcut stokları korunacaktır; sıfırlamak için yukarıdan Tam Sayım
+                              seçebilirsiniz.
+                            </>
+                          ) : (
+                            <>Depodaki tüm koliler sayıldı. Sayılan değerler stoka işlenecektir.</>
+                          )}
+                        </span>
+                      </div>
+
+                      {reviewReportData.stats.uncountedBoxCount > 0 &&
+                        reviewFilter !== 'UNCOUNTED_ONLY' && (
+                          <button
+                            type="button"
+                            onClick={() => setReviewFilter('UNCOUNTED_ONLY')}
+                            className="font-semibold underline underline-offset-2 hover:opacity-80 cursor-pointer shrink-0 whitespace-nowrap"
+                          >
+                            Sayılmayanları göster
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="bg-slate-50 border border-slate-200 rounded-xl overflow-hidden">
                 <div
                   className={`grid divide-y sm:divide-y-0 divide-x divide-slate-200 ${
-                    isShipment ? 'grid-cols-3' : 'grid-cols-2 lg:grid-cols-5'
+                    isShipment
+                      ? 'grid-cols-3'
+                      : isOutbound
+                      ? 'grid-cols-2 lg:grid-cols-5'
+                      : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
                   }`}
                 >
                   {isShipment ? (
@@ -1579,7 +1758,31 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                       <div className="px-3 py-2 flex items-center justify-between gap-2">
                         <span className="text-xs text-slate-600 truncate">Sayılan</span>
                         <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                          {reviewReportData.stats.affectedPackageCount}
+                          {reviewReportData.stats.countedBoxCount}
+                        </span>
+                      </div>
+                      <div
+                        className={`px-3 py-2 flex items-center justify-between gap-2 ${
+                          reviewReportData.stats.zeroedBoxCount > 0 ? 'bg-rose-50/70' : ''
+                        }`}
+                      >
+                        <span
+                          className={`text-xs truncate ${
+                            reviewReportData.stats.zeroedBoxCount > 0
+                              ? 'text-rose-900'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Sayılmayan
+                        </span>
+                        <span
+                          className={`text-sm font-bold font-mono tabular-nums ${
+                            reviewReportData.stats.zeroedBoxCount > 0
+                              ? 'text-rose-700'
+                              : 'text-slate-900'
+                          }`}
+                        >
+                          {reviewReportData.stats.uncountedBoxCount}
                         </span>
                       </div>
                       <div className="px-3 py-2 flex items-center justify-between gap-2 bg-emerald-50/60">
@@ -1600,9 +1803,17 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                           {reviewReportData.stats.equalBoxCount}
                         </span>
                       </div>
-                      <div className="px-3 py-2 flex items-center justify-between gap-2 bg-blue-50/70 col-span-2 lg:col-span-1">
+                      <div className="px-3 py-2 flex items-center justify-between gap-2 bg-blue-50/70">
                         <span className="text-xs text-blue-900 truncate">Net Fark</span>
-                        <span className="text-sm font-bold font-mono tabular-nums text-blue-700">
+                        <span
+                          className={`text-sm font-bold font-mono tabular-nums ${
+                            reviewReportData.stats.netDiffUnits > 0
+                              ? 'text-emerald-700'
+                              : reviewReportData.stats.netDiffUnits < 0
+                              ? 'text-rose-700'
+                              : 'text-blue-700'
+                          }`}
+                        >
                           {formatSigned(reviewReportData.stats.netDiffUnits)}
                         </span>
                       </div>
@@ -1640,67 +1851,105 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                 </div>
 
                 <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setReviewFilter('COUNTED_ONLY')}
-                    className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
-                      reviewFilter === 'COUNTED_ONLY'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {isShipment ? 'Gelenler' : isOutbound ? 'Çıkacaklar' : 'Sayılanlar'}
-                  </button>
-                  {isOutbound && (
+                  {mode === 'COUNT' ? (
                     <>
                       <button
                         type="button"
-                        onClick={() => setReviewFilter('INCOMPLETE_ONLY')}
+                        onClick={() => setReviewFilter('ALL_ITEMS')}
                         className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
-                          reviewFilter === 'INCOMPLETE_ONLY'
-                            ? 'bg-white text-orange-800 shadow-xs'
+                          reviewFilter === 'ALL_ITEMS'
+                            ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        Eksik / Dengesiz
+                        Tümü
                       </button>
                       <button
                         type="button"
-                        onClick={() => setReviewFilter('CLAMP_ZERO_ONLY')}
+                        onClick={() => setReviewFilter('COUNTED_ONLY')}
                         className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
-                          reviewFilter === 'CLAMP_ZERO_ONLY'
-                            ? 'bg-white text-amber-900 shadow-xs'
+                          reviewFilter === 'COUNTED_ONLY'
+                            ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        0&apos;a İnecek
+                        Sayılanlar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReviewFilter('UNCOUNTED_ONLY')}
+                        className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                          reviewFilter === 'UNCOUNTED_ONLY'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Sayılmayanlar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReviewFilter('DIFF_ONLY')}
+                        className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                          reviewFilter === 'DIFF_ONLY'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Fark Olanlar
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setReviewFilter('COUNTED_ONLY')}
+                        className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                          reviewFilter === 'COUNTED_ONLY'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {isShipment ? 'Gelenler' : 'Çıkacaklar'}
+                      </button>
+                      {isOutbound && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setReviewFilter('INCOMPLETE_ONLY')}
+                            className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                              reviewFilter === 'INCOMPLETE_ONLY'
+                                ? 'bg-white text-orange-800 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Eksik / Dengesiz
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReviewFilter('CLAMP_ZERO_ONLY')}
+                            className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                              reviewFilter === 'CLAMP_ZERO_ONLY'
+                                ? 'bg-white text-amber-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            0&apos;a İnecek
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setReviewFilter('ALL_ITEMS')}
+                        className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
+                          reviewFilter === 'ALL_ITEMS'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Tümü
                       </button>
                     </>
                   )}
-                  {mode === 'COUNT' && (
-                    <button
-                      type="button"
-                      onClick={() => setReviewFilter('DIFF_ONLY')}
-                      className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
-                        reviewFilter === 'DIFF_ONLY'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Fark Olanlar
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setReviewFilter('ALL_ITEMS')}
-                    className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition whitespace-nowrap cursor-pointer ${
-                      reviewFilter === 'ALL_ITEMS'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Tümü
-                  </button>
                 </div>
               </div>
 
@@ -1712,7 +1961,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                         <th className="text-left font-semibold px-3 py-2.5">Ürün Adı</th>
                         <th className="text-center font-semibold px-3 py-2.5">Koli</th>
                         <th className="text-right font-semibold px-3 py-2.5">
-                          {isDeltaMode ? 'Mevcut' : 'Eski'}
+                          {isDeltaMode ? 'Mevcut' : 'Eski Stok'}
                         </th>
                         {isOutbound && (
                           <th className="text-right font-semibold px-3 py-2.5">İstenen</th>
@@ -1722,7 +1971,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                             ? 'Gelen (+)'
                             : isOutbound
                             ? 'Düşülen (−)'
-                            : 'Yeni Sayım'}
+                            : 'Yeni Stok'}
                         </th>
                         <th className="text-right font-semibold px-3 py-2.5">
                           {isShipment
@@ -1738,7 +1987,10 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     <tbody className="divide-y divide-slate-200">
                       {reviewReportData.productRows.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="text-center py-8 text-slate-500">
+                          <td
+                            colSpan={isOutbound ? 8 : 7}
+                            className="text-center py-8 text-slate-500"
+                          >
                             Bu filtreye uygun ürün bulunamadı.
                           </td>
                         </tr>
@@ -1747,8 +1999,10 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                           <tr
                             key={row.productId}
                             className={
-                              row.countedKoliCount === 0
-                                ? 'text-slate-400 bg-white'
+                              mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                ? 'text-slate-900 bg-rose-50/40 hover:bg-rose-50'
+                                : row.countedKoliCount === 0
+                                ? 'text-slate-500 bg-white'
                                 : isOutbound &&
                                   (row.integrityStatus === 'MISSING_BOX' ||
                                     row.integrityStatus === 'UNBALANCED_QTY')
@@ -1783,6 +2037,8 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                                   ? 'font-bold text-emerald-700'
                                   : isOutbound && (row.totalActualOut ?? 0) > 0
                                   ? 'font-bold text-rose-700'
+                                  : mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                  ? 'font-bold text-rose-700'
                                   : ''
                               }`}
                             >
@@ -1794,28 +2050,22 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                                 ? (row.totalActualOut ?? 0) > 0
                                   ? `−${row.totalActualOut}`
                                   : '0'
-                                : row.countedKoliCount > 0
-                                ? row.newTotal
-                                : '-'}
+                                : row.newTotal}
                             </td>
                             <td
                               className={`px-3 py-2.5 text-right font-mono tabular-nums font-bold ${
                                 mode === 'COUNT'
-                                  ? row.countedKoliCount === 0
-                                    ? 'text-slate-400'
-                                    : row.diffTotal > 0
+                                  ? row.diffTotal > 0
                                     ? 'text-emerald-700'
                                     : row.diffTotal < 0
                                     ? 'text-rose-700'
+                                    : row.countedKoliCount === 0
+                                    ? 'text-slate-400'
                                     : 'text-slate-600'
                                   : 'text-slate-900'
                               }`}
                             >
-                              {isDeltaMode
-                                ? row.newTotal
-                                : row.countedKoliCount > 0
-                                ? formatSigned(row.diffTotal)
-                                : '-'}
+                              {isDeltaMode ? row.newTotal : formatSigned(row.diffTotal)}
                             </td>
                             <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
                               {row.oldCompleteSets} → {row.newCompleteSets}
@@ -1829,6 +2079,8 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                                   ? 'text-orange-700 font-semibold'
                                   : isOutbound && row.statusText === 'Tam Takım'
                                   ? 'text-emerald-700 font-semibold'
+                                  : mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                  ? 'text-rose-700 font-semibold'
                                   : ''
                               }`}
                             >
@@ -1847,7 +2099,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                         <th className="text-left font-semibold px-3 py-2.5">Koli</th>
                         <th className="text-left font-semibold px-3 py-2.5">Barkod</th>
                         <th className="text-right font-semibold px-3 py-2.5">
-                          {isDeltaMode ? 'Mevcut' : 'Eski'}
+                          {isDeltaMode ? 'Mevcut' : 'Eski Stok'}
                         </th>
                         {isOutbound && (
                           <th className="text-right font-semibold px-3 py-2.5">İstenen</th>
@@ -1857,7 +2109,7 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                             ? 'Gelen (+)'
                             : isOutbound
                             ? 'Düşülen (−)'
-                            : 'Yeni Sayım'}
+                            : 'Yeni Stok'}
                         </th>
                         <th className="text-right font-semibold px-3 py-2.5">
                           {isShipment
@@ -1872,7 +2124,10 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     <tbody className="divide-y divide-slate-200">
                       {reviewReportData.packageRows.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="text-center py-8 text-slate-500">
+                          <td
+                            colSpan={isOutbound ? 8 : 7}
+                            className="text-center py-8 text-slate-500"
+                          >
                             Bu filtreye uygun koli bulunamadı.
                           </td>
                         </tr>
@@ -1881,10 +2136,12 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                           <tr
                             key={`${row.productId}::${row.koliId}`}
                             className={
-                              !row.isCounted
+                              mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                ? 'text-slate-900 bg-rose-50/40 hover:bg-rose-50'
+                                : !row.isCounted
                                 ? isOutbound && row.statusText === 'Eksik Koli'
                                   ? 'text-orange-900 bg-orange-50/40'
-                                  : 'text-slate-400 bg-white'
+                                  : 'text-slate-500 bg-white'
                                 : row.willClampToZero
                                 ? 'text-slate-900 bg-amber-50/50 hover:bg-amber-50'
                                 : 'text-slate-800 bg-white hover:bg-slate-50'
@@ -1920,6 +2177,8 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                                   ? row.willClampToZero
                                     ? 'font-bold text-orange-700'
                                     : 'font-bold text-rose-700'
+                                  : mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                  ? 'font-bold text-rose-700'
                                   : ''
                               }`}
                             >
@@ -1933,34 +2192,30 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                                     ? `−${row.actualChange}`
                                     : '0'
                                   : '-'
-                                : row.isCounted
-                                ? row.enteredQty ?? 0
-                                : '-'}
+                                : row.newQty}
                             </td>
                             <td
                               className={`px-3 py-2.5 text-right font-mono tabular-nums font-bold ${
                                 mode === 'COUNT'
-                                  ? !row.isCounted
-                                    ? 'text-slate-400'
-                                    : row.diff > 0
+                                  ? row.diff > 0
                                     ? 'text-emerald-700'
                                     : row.diff < 0
                                     ? 'text-rose-700'
+                                    : !row.isCounted
+                                    ? 'text-slate-400'
                                     : 'text-slate-600'
                                   : 'text-slate-900'
                               }`}
                             >
-                              {isDeltaMode
-                                ? row.newQty
-                                : row.isCounted
-                                ? formatSigned(row.diff)
-                                : '-'}
+                              {isDeltaMode ? row.newQty : formatSigned(row.diff)}
                             </td>
                             <td
                               className={`px-3 py-2.5 text-center font-medium whitespace-nowrap ${
                                 isOutbound &&
                                 (row.willClampToZero || row.statusText === 'Eksik Koli')
                                   ? 'text-orange-700 font-semibold'
+                                  : mode === 'COUNT' && row.statusText === 'Sıfırlanacak'
+                                  ? 'text-rose-700 font-semibold'
                                   : ''
                               }`}
                             >
@@ -1980,6 +2235,10 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                   (reviewReportData.stats.incompleteProductCount > 0 ||
                     reviewReportData.stats.clampedBoxCount > 0)
                     ? 'bg-orange-50/70 border-orange-300'
+                    : mode === 'COUNT' &&
+                      reviewReportData.countReconcileMode === 'ZERO_UNCOUNTED' &&
+                      reviewReportData.stats.zeroedBoxCount > 0
+                    ? 'bg-rose-50/70 border-rose-300'
                     : 'bg-slate-50 border-slate-300'
                 }`}
               >
@@ -2019,12 +2278,25 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                         </>
                       )}
                     </>
+                  ) : reviewReportData.countReconcileMode === 'ZERO_UNCOUNTED' ? (
+                    <>
+                      Sayılan <strong>{reviewReportData.stats.countedBoxCount}</strong> koli yeni
+                      sayımına güncellenecek, sayılmayan{' '}
+                      <strong className="text-rose-700">
+                        {reviewReportData.stats.zeroedBoxCount}
+                      </strong>{' '}
+                      stoklu koli (
+                      <strong className="font-mono tabular-nums text-rose-700">
+                        {reviewReportData.stats.uncountedStockUnits}
+                      </strong>{' '}
+                      adet) <strong>0</strong> yapılacaktır.
+                    </>
                   ) : (
                     <>
-                      Sayılan <strong>{reviewReportData.stats.affectedPackageCount}</strong> kolinin
+                      Sayılan <strong>{reviewReportData.stats.countedBoxCount}</strong> kolinin
                       stoku güncellenecektir. Sayılmayan{' '}
                       <strong>{reviewReportData.stats.uncountedBoxCount}</strong> koli{' '}
-                      <strong>değişmeyecektir</strong>.
+                      <strong>korunacaktır</strong>.
                     </>
                   )}
                 </div>
@@ -2044,6 +2316,9 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                         reviewReportData.stats.clampedBoxCount > 0
                         ? 'Eksik koli / stok uyarısını gördüm, yine de listelenen ürünlerin stoktan düşülmesini onaylıyorum.'
                         : 'Çıkış listesini kontrol ettim, stoktan düşülmesini onaylıyorum.'
+                      : reviewReportData.countReconcileMode === 'ZERO_UNCOUNTED' &&
+                        reviewReportData.stats.zeroedBoxCount > 0
+                      ? 'Kıyas uyarısını gördüm; sayılanların güncellenmesini ve sayılmayan eski stokların 0 yapılmasını onaylıyorum.'
                       : 'Listeyi gözden geçirdim, stokların yeni sayım değerleriyle güncellenmesini onaylıyorum.'}
                   </span>
                 </label>
@@ -2122,8 +2397,10 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     </>
                   ) : (
                     <>
-                      {' '}
-                      Net fark:{' '}
+                      {committedReport.stats.zeroedBoxCount > 0 && (
+                        <> · {committedReport.stats.zeroedBoxCount} koli 0 yapıldı</>
+                      )}{' '}
+                      · Net fark:{' '}
                       <strong className="font-mono tabular-nums">
                         {formatSigned(committedReport.stats.netDiffUnits)}
                       </strong>
@@ -2170,6 +2447,8 @@ export const StockSessionModal: React.FC<StockSessionModalProps> = ({
                     setCommittedReport(null);
                     setConfirmChecked(false);
                     setShowNoteInput(false);
+                    setReviewFilter(mode === 'COUNT' ? 'ALL_ITEMS' : 'COUNTED_ONLY');
+                    stepRef.current = 'ENTRY';
                     setStep('ENTRY');
                   }}
                   className="min-h-[44px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-sm font-semibold text-slate-700 flex items-center gap-2 cursor-pointer"

@@ -64,6 +64,9 @@ export interface StockStatusReportData {
   stats: StockStatusReportStats;
 }
 
+const getSafeQty = (q: number): number =>
+  Number.isFinite(q) ? Math.max(0, q) : 0;
+
 export function buildStockStatusReport(
   products: Product[],
   searchTerm: string = ''
@@ -100,7 +103,7 @@ export function buildStockStatusReport(
     if (status.maxPackageQty <= 0) continue;
 
     const totalPhysical = sortedPkgs.reduce(
-      (sum, pkg) => sum + Math.max(0, pkg.quantity),
+      (sum, pkg) => sum + getSafeQty(pkg.quantity),
       0
     );
 
@@ -127,7 +130,7 @@ export function buildStockStatusReport(
           koliOrder: `${pkg.koliIndex}/${sortedPkgs.length}`,
           koliName: pkg.name,
           barcode: pkg.barcode || '',
-          quantity: Math.max(0, pkg.quantity),
+          quantity: getSafeQty(pkg.quantity),
         });
       }
     } else {
@@ -148,7 +151,7 @@ export function buildStockStatusReport(
       });
 
       for (const pkg of sortedPkgs) {
-        const qty = Math.max(0, pkg.quantity);
+        const qty = getSafeQty(pkg.quantity);
         incompletePackages.push({
           productId: prod.id,
           koliId: pkg.koliId,
@@ -538,10 +541,7 @@ export async function exportStockStatusReportToPDF(
   ) => {
     const minNeeded =
       SECTION_BANNER_H + TABLE_HEADER_H + (rows.length > 0 ? ROW_H : EMPTY_H);
-    if (cursorY + minNeeded > BOTTOM_LIMIT && !isFirstPage) {
-      flushPage();
-      startPage(false);
-    } else if (cursorY + minNeeded > BOTTOM_LIMIT && isFirstPage) {
+    if (cursorY + minNeeded > BOTTOM_LIMIT) {
       flushPage();
       startPage(false);
     }
